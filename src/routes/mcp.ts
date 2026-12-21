@@ -18,11 +18,11 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
   app.addHook('onRequest', requireApiToken);
 
   /** POST /mcp — client → server JSON-RPC messages (initialize, tools/list, tools/call, …). */
-  app.post('/mcp', notImplemented('§8'));
+  app.post('/mcp', { config: { perToolScopes: true } }, notImplemented('§8'));
 
   /** GET /mcp — optional SSE stream for server → client messages on an existing session. */
-  app.get('/mcp', notImplemented('§8'));
+  app.get('/mcp', { config: { perToolScopes: true } }, notImplemented('§8'));
 
   /** DELETE /mcp — client ends its session (Mcp-Session-Id header). */
-  app.delete('/mcp', notImplemented('§8'));
+  app.delete('/mcp', { config: { perToolScopes: true } }, notImplemented('§8'));
 };

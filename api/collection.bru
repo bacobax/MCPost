@@ -9,7 +9,7 @@ docs {
   | Admin | `adminToken` (the god token) |
   | Auth | none |
   | Me | `accessToken` (from Auth / Login) |
-  | Sign out | none, runs last (revokes the API token, logs out, checks `/me` answers 401) |
+  | Sign out | none, runs last (revokes the API tokens and checks a mail route answers 401, logs out, checks `/me` answers 401) |
   | Mailboxes, Messages, Drafts, Threads, MCP | `apiToken` (`mcp_…`) |
 
   Tokens and passwords are **secret** variables: their values live only in the Bruno app on

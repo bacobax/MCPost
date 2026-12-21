@@ -63,6 +63,16 @@ Rules:
 - **Revoke:** idempotent (`204` again for a revoked token). Revoked tokens stay in the list with their `revokedAt`.
 - Another user's token always answers `404` (§1.5).
 
+**What the API token guard checks** (mail routes and `/mcp`), in order; the first failure answers:
+1. `Authorization: Bearer …` is present, else `401`.
+2. The value is the admin token → `403` (§1.1), and a warning is logged without the value.
+3. The value starts with `mcp_`, else `401`. Session access tokens and refresh tokens never work here.
+4. A token with that hash exists and is neither revoked nor expired, else `401`.
+5. Its user exists and is enabled, else `401`.
+6. The route's scope is among the token's scopes, else `403 insufficient_scope` (the response names the scope). A route that declares no scope is refused, so a forgotten scope can't leave a route open to every token. `/mcp` is the one exception: it checks scopes per tool (§8).
+
+`lastUsedAt` is set when a request passes, at most once a minute per token.
+
 **Scopes**
 
 | Scope | Allows |

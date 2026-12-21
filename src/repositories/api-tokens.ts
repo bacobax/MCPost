@@ -121,3 +121,39 @@ export async function revokeApiToken(db: Db, userId: ObjectId, id: ObjectId): Pr
   if (res.modifiedCount > 0) return true;
   return (await apiTokens.countDocuments({ _id: id, userId }, { limit: 1 })) > 0;
 }
+
+/** What the API token guard needs to know about a presented token. */
+export interface UsableApiToken {
+  id: ObjectId;
+  userId: ObjectId;
+  scopes: Scope[];
+}
+
+/**
+ * Looks a presented `mcp_…` value up by its hash. Revoked and expired tokens are not found.
+ * (The lookup key is a hash, so its timing reveals nothing about the stored values.)
+ */
+export async function findUsableApiToken(db: Db, value: string): Promise<UsableApiToken | null> {
+  const doc = await collections(db).apiTokens.findOne(
+    {
+      tokenHash: sha256Hex(value),
+      revokedAt: null,
+      $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
+    },
+    { projection: { userId: 1, scopes: 1 } },
+  );
+  return doc ? { id: doc._id, userId: doc.userId, scopes: doc.scopes } : null;
+}
+
+/**
+ * Records that a token was used, at most once per `minIntervalMs`. One conditional write with no
+ * in-memory state, so it is the same on several server processes, and a burst of requests
+ * costs one write.
+ */
+export async function touchApiToken(db: Db, id: ObjectId, minIntervalMs = 60_000): Promise<void> {
+  const now = new Date();
+  await collections(db).apiTokens.updateOne(
+    { _id: id, $or: [{ lastUsedAt: null }, { lastUsedAt: { $lt: new Date(now.getTime() - minIntervalMs) } }] },
+    { $set: { lastUsedAt: now } },
+  );
+}

@@ -13,7 +13,7 @@ post {
 body:json {
   {
     "name": "bruno-dev",
-    "preset": "llm"
+    "preset": "full"
   }
 }
 
@@ -29,11 +29,11 @@ tests {
   test("returns 201", function () {
     expect(res.getStatus()).to.equal(201);
   });
-  test("returns the token once, with the llm scopes", function () {
+  test("returns the token once, with every scope", function () {
     const body = res.getBody();
     expect(body.token).to.match(/^mcp_[A-Za-z0-9_-]{43}$/);
     expect(body.id).to.match(/^[a-f0-9]{24}$/);
-    expect(body.scopes).to.have.members(["mail:read", "drafts:write", "threads:read", "threads:write"]);
+    expect(body.scopes).to.have.members(["mail:read", "drafts:write", "threads:read", "threads:write", "mailboxes:write", "mail:send"]);
     expect(body.expiresAt).to.equal(null);
   });
 }
@@ -42,6 +42,7 @@ docs {
   POST /me/api-tokens — SPEC §1.4
 
   Body: { name, scopes? | preset?: "llm" | "full", expiresAt? } — exactly one of scopes / preset.
+  This one is the "full" preset: the Mailboxes, Messages, Drafts, Threads and MCP folders use it (`apiToken`).
   201 { id, name, scopes, expiresAt, token }. `token` ("mcp_…") is shown once; only its hash is stored.
   The post-response script saves `apiTokenId` and `apiToken` as runtime variables.
   No scopes and no preset, both, an unknown scope, or an expiry in the past → 400.

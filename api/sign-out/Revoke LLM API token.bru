@@ -1,0 +1,27 @@
+meta {
+  name: Revoke LLM API token
+  type: http
+  seq: 2
+}
+
+delete {
+  url: {{baseUrl}}/me/api-tokens/{{llmApiTokenId}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("returns 204", function () {
+    expect(res.getStatus()).to.equal(204);
+  });
+}
+
+docs {
+  DELETE /me/api-tokens/:llmApiTokenId — SPEC §1.4
+
+  Revokes the token made by Me / Create LLM API token.
+}

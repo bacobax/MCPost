@@ -2,6 +2,8 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { AppConfig } from '../config.js';
 import { AppError } from '../lib/errors.js';
 import { bearerToken, matchesDigest, sha256 } from '../lib/tokens.js';
+import { findUsableApiToken, touchApiToken } from '../repositories/api-tokens.js';
+import { findActiveUser } from '../repositories/users.js';
 
 /*
  * Auth guards, one per credential tier (SPEC §1).
@@ -9,7 +11,7 @@ import { bearerToken, matchesDigest, sha256 } from '../lib/tokens.js';
  * encapsulated scope, so a tier's credential can never leak into another tier's routes.
  * Rate limits, where a tier has one, are registered before the guard (see src/plugins/rate-limit.ts).
  *
- * Status: requireAdminToken (step 1) and requireSession (step 3) are real; requireApiToken still lets requests through.
+ * Status: all three guards are real (admin: step 1, session: step 3, API token: step 4).
  */
 
 /** SHA-256 of the configured admin token, computed once per config object. */
@@ -72,15 +74,43 @@ export async function requireSession(request: FastifyRequest, reply: FastifyRepl
 
 /**
  * Tier: API token — SPEC §1.4, §1.5. Registered on the mail routes and on /mcp.
- * TODO (step 4):
- *  - Accept only `Authorization: Bearer mcp_…`; look up by SHA-256 hash; check not revoked/expired;
- *    update lastUsedAt (throttled).
- *  - If the presented value equals the admin token → 403 (SPEC §1.1), and log a warning without the value.
- *  - Reject if the token's user is `disabled`.
- *  - Check `request.routeOptions.config.scope` (when set) is in the token's scopes, else 403.
- *  - Attach `request.user = { id }` and `request.token = { id, scopes }`. Every query downstream
- *    filters by user id; another user's resource → 404, not 403 (SPEC §1.5).
+ * Checks, in this order (the first failure answers):
+ *  1. `Authorization: Bearer <value>` present, else 401.
+ *  2. The value is the admin token → 403, with a warning in the log that doesn't contain it (SPEC §1.1).
+ *  3. The value starts with `mcp_`, else 401: session JWTs and refresh tokens never work here.
+ *  4. A token with this hash exists, is not revoked and not expired, else 401.
+ *  5. Its user exists and is enabled, else 401 (disabling a user also revokes their tokens).
+ *  6. The route's scope (`config.scope`) is among the token's scopes, else 403. A route with no
+ *     scope and no `perToolScopes` is refused (403), so a forgotten scope fails closed.
+ * Then it sets `request.user` and `request.token` and notes the use (`lastUsedAt`, at most once a minute).
+ * Every query downstream filters by `request.user.id`; another user's resource → 404 (SPEC §1.5).
  */
-export async function requireApiToken(_request: FastifyRequest, _reply: FastifyReply): Promise<void> {
-  // pass-through (scaffold)
+export async function requireApiToken(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+  const presented = bearerToken(request.headers.authorization);
+  if (!presented) throw unauthorized(reply, 'Missing or invalid API token');
+
+  if (matchesDigest(presented, adminDigest(request.server.config))) {
+    request.log.warn('admin token presented on a user route');
+    throw new AppError(403, 'forbidden', 'The admin token is only accepted on /admin');
+  }
+  if (!presented.startsWith('mcp_')) throw unauthorized(reply, 'Missing or invalid API token');
+
+  const { db } = request.server.mongo;
+  const token = await findUsableApiToken(db, presented);
+  const user = token ? await findActiveUser(db, token.userId) : null;
+  if (!token || !user) throw unauthorized(reply, 'Missing or invalid API token');
+
+  const { scope, perToolScopes } = request.routeOptions.config;
+  if (scope === undefined) {
+    if (perToolScopes !== true) {
+      request.log.error({ route: request.routeOptions.url }, 'route behind requireApiToken declares no scope');
+      throw new AppError(403, 'forbidden', 'This route is not available to API tokens');
+    }
+  } else if (!token.scopes.includes(scope)) {
+    throw new AppError(403, 'insufficient_scope', `This token does not have the "${scope}" scope`, { scope });
+  }
+
+  await touchApiToken(db, token.id);
+  request.user = { id: user._id, username: user.username, createdAt: user.createdAt };
+  request.token = { id: token.id, scopes: token.scopes };
 }

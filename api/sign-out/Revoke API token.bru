@@ -7,7 +7,11 @@ meta {
 delete {
   url: {{baseUrl}}/me/api-tokens/{{apiTokenId}}
   body: none
-  auth: inherit
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
 }
 
 tests {

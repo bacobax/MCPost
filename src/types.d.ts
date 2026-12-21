@@ -20,10 +20,12 @@ declare module 'fastify' {
   }
 
   interface FastifyRequest {
-    /** Set by requireSession (/me/*) and, from step 4, requireApiToken. null until a guard has run. */
+    /** Set by requireSession (/me/*) or requireApiToken (mail routes, /mcp). null until a guard has run. */
     user: AuthUser | null;
     /** Set by requireSession: the login (refresh-token family) this access token belongs to. */
     session: { familyId: ObjectId } | null;
+    /** Set by requireApiToken: the API token making the request and what it may do. */
+    token: { id: ObjectId; scopes: Scope[] } | null;
   }
 
   interface FastifyContextConfig {
@@ -31,5 +33,11 @@ declare module 'fastify' {
     scope?: Scope;
     /** true = the route is never exposed as an MCP tool (e.g. sending). Documentation aid. */
     restOnly?: boolean;
+    /**
+     * true = this route has no single scope because it checks scopes per tool (/mcp, SPEC §8).
+     * A route behind requireApiToken with neither `scope` nor this is refused, so a forgotten
+     * scope can never leave a route open to every token.
+     */
+    perToolScopes?: boolean;
   }
 }

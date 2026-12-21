@@ -58,6 +58,12 @@ export async function buildApp(config: AppConfig, opts: BuildAppOptions = {}): P
   await ensureIndexes(app.mongo.db);
   app.decorate('authService', createAuthService(app.mongo.db, config, app.log));
 
+  // Filled in by the auth guard of each route group; null until then. Declared once, at the root,
+  // so every plugin shares the same request shape.
+  app.decorateRequest('user', null);
+  app.decorateRequest('session', null);
+  app.decorateRequest('token', null);
+
   await app.register(healthRoutes);
   if (config.adminRoutesEnabled) {
     await app.register(adminRoutes, { prefix: '/admin' });

@@ -51,8 +51,6 @@ function scopesFor(body: { scopes?: Scope[] | undefined; preset?: 'llm' | 'full'
 }
 
 export const meRoutes: FastifyPluginAsyncZod = async (app) => {
-  app.decorateRequest('user', null);
-  app.decorateRequest('session', null);
   app.addHook('onRequest', requireSession);
 
   /**

@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { inject } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { buildApp } from '../src/app.js';
+import { ObjectId } from 'mongodb';
+import { buildApp, type BuildAppOptions } from '../src/app.js';
+import type { Scope } from '../src/auth/scopes.js';
+import { collections } from '../src/db/collections.js';
+import { createApiToken } from '../src/repositories/api-tokens.js';
 import type { AppConfig } from '../src/config.js';
 
 /** A fresh database URI on the throwaway test server: one database per app, so test files can run in parallel. */
@@ -38,9 +42,45 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   };
 }
 
-export async function buildTestApp(overrides: Partial<AppConfig> = {}): Promise<FastifyInstance> {
-  return buildApp(testConfig(overrides), { logger: false });
+export async function buildTestApp(
+  overrides: Partial<AppConfig> = {},
+  options: Omit<BuildAppOptions, 'logger'> = {},
+): Promise<FastifyInstance> {
+  return buildApp(testConfig(overrides), { logger: false, ...options });
 }
+
+/**
+ * A user written straight into the database, with no password hashing, so suites that only need
+ * someone to own an API token or a mailbox stay fast.
+ */
+export async function seedUser(app: FastifyInstance, username: string, disabled = false): Promise<ObjectId> {
+  const _id = new ObjectId();
+  await collections(app.mongo.db).users.insertOne({
+    _id,
+    username,
+    passwordHash: '$argon2id$v=19$m=8,t=1,p=1$fake$fake',
+    disabled,
+    createdAt: new Date(),
+  });
+  return _id;
+}
+
+/** An API token for a user. Returns the value to send and the token's id. */
+export async function seedApiToken(
+  app: FastifyInstance,
+  userId: ObjectId,
+  scopes: readonly Scope[],
+  opts: { name?: string; expiresAt?: Date | null } = {},
+): Promise<{ token: string; id: ObjectId }> {
+  const { view, token } = await createApiToken(app.mongo.db, userId, {
+    name: opts.name ?? 'test',
+    scopes,
+    expiresAt: opts.expiresAt ?? null,
+  });
+  return { token, id: new ObjectId(view.id) };
+}
+
+export const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
 /** Drops the app's test database, then closes the app. */
 export async function closeTestApp(app: FastifyInstance): Promise<void> {

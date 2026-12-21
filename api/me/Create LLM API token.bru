@@ -1,0 +1,43 @@
+meta {
+  name: Create LLM API token
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/me/api-tokens
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "name": "bruno-llm",
+    "preset": "llm"
+  }
+}
+
+script:post-response {
+  // Kept to prove that the LLM preset cannot register mailboxes or send (Mailboxes folder).
+  if (res.getStatus() === 201) {
+    bru.setVar("llmApiTokenId", res.getBody().id);
+    bru.setVar("llmApiToken", res.getBody().token);
+  }
+}
+
+tests {
+  test("returns 201", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+  test("has the llm scopes only: no mailboxes:write, no mail:send", function () {
+    const body = res.getBody();
+    expect(body.token).to.match(/^mcp_[A-Za-z0-9_-]{43}$/);
+    expect(body.scopes).to.have.members(["mail:read", "drafts:write", "threads:read", "threads:write"]);
+  });
+}
+
+docs {
+  POST /me/api-tokens — SPEC §1.4
+
+  The "llm" preset: what an LLM client should get. Saves `llmApiTokenId` and `llmApiToken` as runtime variables.
+}

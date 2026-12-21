@@ -1,0 +1,27 @@
+meta {
+  name: Mail route with revoked token
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/mailboxes
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{apiToken}}
+}
+
+tests {
+  test("returns 401: a revoked API token stops working at once", function () {
+    expect(res.getStatus()).to.equal(401);
+  });
+}
+
+docs {
+  GET /mailboxes — SPEC §1.4
+
+  `apiToken` was revoked by the request before this one.
+}

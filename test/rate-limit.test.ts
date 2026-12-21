@@ -71,7 +71,7 @@ describe('rate limits', () => {
   it('mail routes are not rate-limited', async () => {
     for (let i = 0; i < LIMIT * 3; i++) {
       const res = await app.inject({ method: 'GET', url: '/mailboxes' });
-      expect(res.statusCode).toBe(501);
+      expect(res.statusCode).not.toBe(429); // 401 here: the guard is mocked, so there is no user
     }
   });
 
