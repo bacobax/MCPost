@@ -11,6 +11,8 @@ api/.env
 
 # Bruno run reports
 api/reports/
+# Your own Bruno environment (see README, Bruno). The shared `local` environment stays tracked.
+api/environments/personal.bru
 
 # graphify knowledge graph (rebuild with: graphify update .)
 graphify-out/
