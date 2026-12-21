@@ -1,7 +1,7 @@
 meta {
   name: List users
   type: http
-  seq: 4
+  seq: 5
 }
 
 get {
@@ -11,13 +11,19 @@ get {
 }
 
 tests {
-  test("501 until implemented (SPEC §1.2)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("never returns password hashes", function () {
+    for (const user of res.getBody().items) {
+      expect(user).to.not.have.property("passwordHash");
+    }
   });
 }
 
 docs {
   GET /admin/users — SPEC §1.2
 
-  List users: { id, username, disabled, createdAt }.
+  Oldest first. 200 { items: [{ id, username, disabled, createdAt }] }.
+  Empty until users can register (step 2).
 }

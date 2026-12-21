@@ -16,14 +16,31 @@ body:json {
   }
 }
 
+script:post-response {
+  // Keep the new invite for later requests (Revoke invite; Register from step 2).
+  // Runtime variables live only in this Bruno session: the code is never written to a file.
+  if (res.getStatus() === 201) {
+    bru.setVar("inviteId", res.getBody().id);
+    bru.setVar("inviteCode", res.getBody().code);
+  }
+}
+
 tests {
-  test("501 until implemented (SPEC §1.2)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("returns 201", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+  test("returns a one-time code", function () {
+    const body = res.getBody();
+    expect(body.code).to.match(/^inv_[A-Za-z0-9_-]{43}$/);
+    expect(body.id).to.match(/^[a-f0-9]{24}$/);
+    expect(body.expiresAt).to.be.a("string");
   });
 }
 
 docs {
   POST /admin/invites — SPEC §1.2
 
-  Create a single-use invite code. 201 { id, code, expiresAt } — code shown once.
+  Create a single-use invite code. Body (optional): { expiresInHours: 1..720 }, default 48.
+  201 { id, code, expiresAt }. The code ("inv_…") is shown once; only its hash is stored.
+  The post-response script saves `inviteId` and `inviteCode` as runtime variables.
 }

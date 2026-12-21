@@ -1,17 +1,40 @@
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { z } from 'zod';
 import { requireAdminToken } from '../auth/guards.js';
-import { notImplemented } from '../lib/not-implemented.js';
+import { AppError } from '../lib/errors.js';
+import { idParams, toObjectId } from '../lib/ids.js';
 import { rateLimitHook } from '../plugins/rate-limit.js';
+import { createInvite, listInvites, revokeInvite } from '../repositories/invites.js';
+import { listUsers, setUserDisabled } from '../repositories/users.js';
 
 /**
- * Admin routes — prefix /admin — SPEC §1.1, §1.2.
+ * Admin routes — prefix /admin — SPEC §1.1, §1.2, §1.6.
  *
  * Auth: the admin token ("god token") and nothing else.
  *  - Never exposed as MCP tools; never reachable with an API token or a session token.
  *  - Not registered at all when ADMIN_ROUTES_ENABLED=false.
- *  - Rate-limited (SPEC §9).
+ *  - Rate-limited (SPEC §9), checked before the token.
+ * Malformed `:id` → 400 validation_failed. Unknown id → 404 not_found.
  */
-export const adminRoutes: FastifyPluginAsync = async (app) => {
+
+const inviteView = z.object({
+  id: z.string(),
+  createdAt: z.string(),
+  expiresAt: z.string(),
+  usedAt: z.string().nullable(),
+  usedBy: z.string().nullable(),
+  revokedAt: z.string().nullable(),
+  status: z.enum(['open', 'used', 'expired', 'revoked']),
+});
+
+const userView = z.object({
+  id: z.string(),
+  username: z.string(),
+  disabled: z.boolean(),
+  createdAt: z.string(),
+});
+
+export const adminRoutes: FastifyPluginAsyncZod = async (app) => {
   // Order matters: the rate limit runs first, so wrong-token guesses are counted and throttled.
   const { adminMax, window } = app.config.rateLimit;
   app.addHook('onRequest', rateLimitHook(app, 'admin', adminMax, window));
@@ -19,34 +42,81 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
 
   /**
    * POST /admin/invites — create a single-use invite code.  §1.2
-   * Body: { expiresInHours?: number }        default 48, max 720
-   * 201:  { id, code, expiresAt }           `code` is shown once; only its hash is stored
+   * Body: { expiresInHours?: integer 1..720 }   default 48; the body itself is optional
+   * 201:  { id, code, expiresAt }   `code` ("inv_…") is shown once; only its SHA-256 hash is stored
    */
-  app.post('/invites', notImplemented('§1.2'));
+  app.post(
+    '/invites',
+    {
+      schema: {
+        body: z
+          .object({ expiresInHours: z.number().int().min(1).max(720).optional() })
+          .strict()
+          .nullish(), // Fastify passes null when the request has no body
+        response: { 201: z.object({ id: z.string(), code: z.string(), expiresAt: z.string() }) },
+      },
+    },
+    async (request, reply) => {
+      const invite = await createInvite(app.mongo.db, request.body?.expiresInHours ?? 48);
+      request.log.info({ inviteId: invite.id }, 'invite created');
+      return reply.code(201).send(invite);
+    },
+  );
 
   /**
-   * GET /admin/invites — list invites (never the codes).  §1.2
-   * 200: [{ id, createdAt, expiresAt, usedAt, usedBy, status: 'open' | 'used' | 'expired' | 'revoked' }]
+   * GET /admin/invites — list invites, newest first. Never returns codes or their hashes.  §1.2
+   * 200: { items: [{ id, createdAt, expiresAt, usedAt, usedBy, revokedAt, status }] }
+   *   status: 'open' | 'used' | 'expired' | 'revoked' (worked out when reading)
    */
-  app.get('/invites', notImplemented('§1.2'));
+  app.get(
+    '/invites',
+    { schema: { response: { 200: z.object({ items: z.array(inviteView) }) } } },
+    async () => ({ items: await listInvites(app.mongo.db) }),
+  );
 
   /**
    * DELETE /admin/invites/:id — revoke an unused invite.  §1.2
-   * 204. Already used → 409.
+   * 204, also when it was already revoked. Already used → 409 conflict. Unknown → 404.
    */
-  app.delete('/invites/:id', notImplemented('§1.2'));
+  app.delete('/invites/:id', { schema: { params: idParams } }, async (request, reply) => {
+    const result = await revokeInvite(app.mongo.db, toObjectId(request.params.id));
+    if (result === 'not_found') throw new AppError(404, 'not_found', 'Invite not found');
+    if (result === 'used') throw new AppError(409, 'conflict', 'Invite has already been used');
+    if (result === 'revoked') request.log.info({ inviteId: request.params.id }, 'invite revoked');
+    return reply.code(204).send();
+  });
 
   /**
-   * GET /admin/users — list users.  §1.2
-   * 200: [{ id, username, disabled, createdAt }]   no password hashes, no tokens
+   * GET /admin/users — list users, oldest first.  §1.2
+   * 200: { items: [{ id, username, disabled, createdAt }] }   no password hashes, no tokens
    */
-  app.get('/users', notImplemented('§1.2'));
+  app.get(
+    '/users',
+    { schema: { response: { 200: z.object({ items: z.array(userView) }) } } },
+    async () => ({ items: await listUsers(app.mongo.db) }),
+  );
 
   /**
    * PATCH /admin/users/:id — enable or disable a user.  §1.2
    * Body: { disabled: boolean }
-   * Disabling revokes all of the user's sessions and API tokens and stops their mailbox watchers.
-   * 200: { id, username, disabled }
+   * Disabling revokes all of the user's sessions and API tokens (and, from step 9, stops their
+   * mailbox watchers). Re-enabling doesn't restore them: the user logs in again.
+   * 200: { id, username, disabled, createdAt }. Unknown → 404.
    */
-  app.patch('/users/:id', notImplemented('§1.2'));
+  app.patch(
+    '/users/:id',
+    {
+      schema: {
+        params: idParams,
+        body: z.object({ disabled: z.boolean() }).strict(),
+        response: { 200: userView },
+      },
+    },
+    async (request) => {
+      const user = await setUserDisabled(app.mongo.db, toObjectId(request.params.id), request.body.disabled);
+      if (!user) throw new AppError(404, 'not_found', 'User not found');
+      request.log.info({ userId: user.id, disabled: user.disabled }, 'user updated');
+      return user;
+    },
+  );
 };

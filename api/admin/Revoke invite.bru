@@ -1,23 +1,25 @@
 meta {
   name: Revoke invite
   type: http
-  seq: 3
+  seq: 4
 }
 
 delete {
-  url: {{baseUrl}}/admin/invites/{{inviteId}}
+  url: {{baseUrl}}/admin/invites/{{revokeInviteId}}
   body: none
   auth: inherit
 }
 
 tests {
-  test("501 until implemented (SPEC §1.2)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("returns 204", function () {
+    expect(res.getStatus()).to.equal(204);
   });
 }
 
 docs {
-  DELETE /admin/invites/:inviteId — SPEC §1.2
+  DELETE /admin/invites/:revokeInviteId — SPEC §1.2
 
-  Revoke an unused invite. 204; already used → 409.
+  Revokes the invite made by "Create invite to revoke" (runtime variable `revokeInviteId`),
+  so the invite from "Create invite" stays valid for Auth / Register.
+  204, also when already revoked. Used → 409. Unknown → 404. Malformed id → 400.
 }

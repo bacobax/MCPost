@@ -1,52 +1,55 @@
 export type Guard = 'admin' | 'session' | 'apiToken' | 'public';
 
 /**
- * Every specified route: method, example URL, SPEC.md section, and the auth guard that must protect it.
- * Keep in step with src/routes/ and the Bruno collection in api/.
+ * Every specified route: method, example URL, SPEC.md section, the auth guard that must protect it,
+ * and whether it is still a 501 stub. Keep in step with src/routes/ and the Bruno collection in api/.
  */
-export const ROUTES: Array<[method: string, url: string, spec: string, guard: Guard]> = [
+export const ROUTES: Array<[method: string, url: string, spec: string, guard: Guard, stub: boolean]> = [
   // admin — §1.2
-  ['POST', '/admin/invites', '§1.2', 'admin'],
-  ['GET', '/admin/invites', '§1.2', 'admin'],
-  ['DELETE', '/admin/invites/inv1', '§1.2', 'admin'],
-  ['GET', '/admin/users', '§1.2', 'admin'],
-  ['PATCH', '/admin/users/usr1', '§1.2', 'admin'],
+  ['POST', '/admin/invites', '§1.2', 'admin', false],
+  ['GET', '/admin/invites', '§1.2', 'admin', false],
+  ['DELETE', '/admin/invites/0123456789abcdef01234567', '§1.2', 'admin', false],
+  ['GET', '/admin/users', '§1.2', 'admin', false],
+  ['PATCH', '/admin/users/0123456789abcdef01234567', '§1.2', 'admin', false],
   // auth — §1.2, §1.3
-  ['POST', '/auth/register', '§1.2', 'public'],
-  ['POST', '/auth/login', '§1.3', 'public'],
-  ['POST', '/auth/refresh', '§1.3', 'public'],
-  ['POST', '/auth/logout', '§1.3', 'public'],
+  ['POST', '/auth/register', '§1.2', 'public', true],
+  ['POST', '/auth/login', '§1.3', 'public', true],
+  ['POST', '/auth/refresh', '§1.3', 'public', true],
+  ['POST', '/auth/logout', '§1.3', 'public', true],
   // me — §1.3, §1.4
-  ['GET', '/me', '§1.3', 'session'],
-  ['POST', '/me/password', '§1.3', 'session'],
-  ['GET', '/me/api-tokens', '§1.4', 'session'],
-  ['POST', '/me/api-tokens', '§1.4', 'session'],
-  ['POST', '/me/api-tokens/tok1/rotate', '§1.4', 'session'],
-  ['DELETE', '/me/api-tokens/tok1', '§1.4', 'session'],
+  ['GET', '/me', '§1.3', 'session', true],
+  ['POST', '/me/password', '§1.3', 'session', true],
+  ['GET', '/me/api-tokens', '§1.4', 'session', true],
+  ['POST', '/me/api-tokens', '§1.4', 'session', true],
+  ['POST', '/me/api-tokens/tok1/rotate', '§1.4', 'session', true],
+  ['DELETE', '/me/api-tokens/tok1', '§1.4', 'session', true],
   // mailboxes — §3
-  ['GET', '/mailboxes', '§3', 'apiToken'],
-  ['POST', '/mailboxes', '§3', 'apiToken'],
-  ['DELETE', '/mailboxes/mbx1', '§3', 'apiToken'],
+  ['GET', '/mailboxes', '§3', 'apiToken', true],
+  ['POST', '/mailboxes', '§3', 'apiToken', true],
+  ['DELETE', '/mailboxes/mbx1', '§3', 'apiToken', true],
   // messages — §4
-  ['GET', '/messages', '§4', 'apiToken'],
-  ['GET', '/mailboxes/mbx1/messages', '§4', 'apiToken'],
-  ['GET', '/mailboxes/mbx1/messages/latest', '§4', 'apiToken'],
-  ['GET', '/mailboxes/mbx1/messages/42', '§4', 'apiToken'],
+  ['GET', '/messages', '§4', 'apiToken', true],
+  ['GET', '/mailboxes/mbx1/messages', '§4', 'apiToken', true],
+  ['GET', '/mailboxes/mbx1/messages/latest', '§4', 'apiToken', true],
+  ['GET', '/mailboxes/mbx1/messages/42', '§4', 'apiToken', true],
   // drafts — §5
-  ['POST', '/mailboxes/mbx1/drafts', '§5', 'apiToken'],
-  ['GET', '/drafts', '§5', 'apiToken'],
-  ['GET', '/drafts/drf1', '§5', 'apiToken'],
-  ['PATCH', '/drafts/drf1', '§5', 'apiToken'],
-  ['DELETE', '/drafts/drf1', '§5', 'apiToken'],
-  ['POST', '/drafts/drf1/send', '§5', 'apiToken'],
+  ['POST', '/mailboxes/mbx1/drafts', '§5', 'apiToken', true],
+  ['GET', '/drafts', '§5', 'apiToken', true],
+  ['GET', '/drafts/drf1', '§5', 'apiToken', true],
+  ['PATCH', '/drafts/drf1', '§5', 'apiToken', true],
+  ['DELETE', '/drafts/drf1', '§5', 'apiToken', true],
+  ['POST', '/drafts/drf1/send', '§5', 'apiToken', true],
   // threads — §6
-  ['GET', '/threads', '§6.5', 'apiToken'],
-  ['POST', '/threads', '§6.2', 'apiToken'],
-  ['GET', '/threads/thr1', '§6.5', 'apiToken'],
-  ['PATCH', '/threads/thr1', '§6.5', 'apiToken'],
-  ['DELETE', '/threads/thr1', '§6.5', 'apiToken'],
+  ['GET', '/threads', '§6.5', 'apiToken', true],
+  ['POST', '/threads', '§6.2', 'apiToken', true],
+  ['GET', '/threads/thr1', '§6.5', 'apiToken', true],
+  ['PATCH', '/threads/thr1', '§6.5', 'apiToken', true],
+  ['DELETE', '/threads/thr1', '§6.5', 'apiToken', true],
   // mcp — §8
-  ['POST', '/mcp', '§8', 'apiToken'],
-  ['GET', '/mcp', '§8', 'apiToken'],
-  ['DELETE', '/mcp', '§8', 'apiToken'],
+  ['POST', '/mcp', '§8', 'apiToken', true],
+  ['GET', '/mcp', '§8', 'apiToken', true],
+  ['DELETE', '/mcp', '§8', 'apiToken', true],
 ];
+
+/** Routes that still answer 501. */
+export const STUB_ROUTES = ROUTES.filter((r) => r[4]);

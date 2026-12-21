@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { ROUTES } from './fixtures.js';
+import { STUB_ROUTES } from './fixtures.js';
 import { buildTestApp, closeTestApp } from './helpers.js';
 
-describe('scaffold routes', () => {
+describe('stub routes', () => {
   let app: FastifyInstance;
 
   beforeAll(async () => {
@@ -12,7 +12,7 @@ describe('scaffold routes', () => {
   });
   afterAll(() => closeTestApp(app));
 
-  it.each(ROUTES)('%s %s → 501 (%s)', async (method, url, spec) => {
+  it.each(STUB_ROUTES)('%s %s → 501 (%s)', async (method, url, spec) => {
     const res = await app.inject({ method: method as 'GET', url });
     expect(res.statusCode).toBe(501);
     expect(res.json()).toMatchObject({ error: 'not_implemented', message: 'Not implemented yet', spec });

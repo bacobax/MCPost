@@ -1,7 +1,7 @@
 meta {
   name: Disable or enable user
   type: http
-  seq: 5
+  seq: 6
 }
 
 patch {
@@ -12,18 +12,23 @@ patch {
 
 body:json {
   {
-    "disabled": true
+    "disabled": false
   }
 }
 
 tests {
-  test("501 until implemented (SPEC §1.2)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("200 for a real user, 404 for the placeholder id", function () {
+    // Until step 2 lets users register, `userId` is a placeholder and this returns 404.
+    expect([200, 404]).to.include(res.getStatus());
   });
 }
 
 docs {
   PATCH /admin/users/:userId — SPEC §1.2
 
-  Disabling revokes all sessions and API tokens and stops watchers.
+  Body: { disabled: boolean }. Disabling revokes all the user's sessions and API tokens.
+  200 { id, username, disabled, createdAt }. Unknown → 404. Malformed id → 400.
+  Set `userId` to an id from "List users". Until step 2, the placeholder gives 404.
+  The body re-enables (a no-op on an enabled user) so collection runs never lock a user out.
+  To test disabling, change it to `true` by hand.
 }

@@ -1,0 +1,79 @@
+import type { Db, ObjectId } from 'mongodb';
+import { collections, type UserDoc } from '../db/collections.js';
+
+/** Users — SPEC §1.2, §1.3. */
+
+export interface UserView {
+  id: string;
+  username: string;
+  disabled: boolean;
+  createdAt: string;
+}
+
+/** Never read password hashes into memory for listing. */
+const VIEW_PROJECTION = { username: 1, disabled: 1, createdAt: 1 } as const;
+
+function toView(doc: Pick<UserDoc, '_id' | 'username' | 'disabled' | 'createdAt'>): UserView {
+  return {
+    id: doc._id.toHexString(),
+    username: doc.username,
+    disabled: doc.disabled,
+    createdAt: doc.createdAt.toISOString(),
+  };
+}
+
+/** All users, oldest first. */
+export async function listUsers(db: Db): Promise<UserView[]> {
+  const docs = await collections(db)
+    .users.find({}, { projection: VIEW_PROJECTION, sort: { createdAt: 1 } })
+    .toArray();
+  return docs.map(toView);
+}
+
+/**
+ * Disables or enables a user. Disabling also revokes every session and API token the user has,
+ * so existing credentials stop working at once. Re-enabling does not bring them back.
+ * Returns null if the user doesn't exist.
+ */
+export async function setUserDisabled(db: Db, id: ObjectId, disabled: boolean): Promise<UserView | null> {
+  const c = collections(db);
+  const doc = await c.users.findOneAndUpdate(
+    { _id: id },
+    { $set: { disabled } },
+    { projection: VIEW_PROJECTION, returnDocument: 'after' },
+  );
+  if (!doc) return null;
+
+  if (disabled) {
+    const now = new Date();
+    await Promise.all([
+      c.sessions.updateMany({ userId: id, revokedAt: null }, { $set: { revokedAt: now } }),
+      c.apiTokens.updateMany({ userId: id, revokedAt: null }, { $set: { revokedAt: now } }),
+    ]);
+    // TODO(§6.4, step 9): stop the user's mailbox watchers.
+  }
+  return toView(doc);
+}
+
+/** Inserts a new user. Throws a MongoServerError with code 11000 if the username is taken. */
+export async function insertUser(db: Db, doc: UserDoc): Promise<UserView> {
+  await collections(db).users.insertOne(doc);
+  return toView(doc);
+}
+
+/** For login only: the one place that reads a password hash. */
+export async function findUserForLogin(
+  db: Db,
+  username: string,
+): Promise<Pick<UserDoc, '_id' | 'username' | 'passwordHash' | 'disabled'> | null> {
+  return collections(db).users.findOne(
+    { username },
+    { projection: { username: 1, passwordHash: 1, disabled: 1 } },
+  );
+}
+
+/** Whether a user exists and is enabled. */
+export async function isUserActive(db: Db, id: ObjectId): Promise<boolean> {
+  const doc = await collections(db).users.findOne({ _id: id }, { projection: { disabled: 1 } });
+  return doc !== null && !doc.disabled;
+}

@@ -11,13 +11,23 @@ get {
 }
 
 tests {
-  test("501 until implemented (SPEC §1.2)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("lists invites without codes", function () {
+    const items = res.getBody().items;
+    expect(items).to.be.an("array");
+    for (const item of items) {
+      expect(item).to.not.have.property("code");
+      expect(item).to.not.have.property("codeHash");
+      expect(["open", "used", "expired", "revoked"]).to.include(item.status);
+    }
   });
 }
 
 docs {
   GET /admin/invites — SPEC §1.2
 
-  List invites (never the codes).
+  Newest first. 200 { items: [{ id, createdAt, expiresAt, usedAt, usedBy, revokedAt, status }] }.
+  Never returns codes or their hashes.
 }

@@ -1,0 +1,36 @@
+meta {
+  name: Create invite to revoke
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/admin/invites
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "expiresInHours": 1
+  }
+}
+
+script:post-response {
+  // A second invite, only for "Revoke invite", so the first one stays valid for Auth / Register.
+  if (res.getStatus() === 201) {
+    bru.setVar("revokeInviteId", res.getBody().id);
+  }
+}
+
+tests {
+  test("returns 201", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+}
+
+docs {
+  POST /admin/invites — SPEC §1.2
+
+  Creates a throwaway invite and saves its id as `revokeInviteId` for "Revoke invite".
+}

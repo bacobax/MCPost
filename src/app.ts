@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import type { AppConfig } from './config.js';
+import { ensureIndexes } from './db/collections.js';
 import { registerErrorHandling } from './lib/errors.js';
 import { mongoPlugin } from './plugins/mongo.js';
 import { registerRateLimit } from './plugins/rate-limit.js';
@@ -53,6 +54,7 @@ export async function buildApp(config: AppConfig, opts: BuildAppOptions = {}): P
 
   await registerRateLimit(app);
   await app.register(mongoPlugin, { uri: config.mongodbUri, timeoutMs: config.mongodbTimeoutMs });
+  await ensureIndexes(app.mongo.db);
 
   await app.register(healthRoutes);
   if (config.adminRoutesEnabled) {
