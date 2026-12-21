@@ -144,9 +144,15 @@ Special folders such as Drafts and Sent are found through **IMAP SPECIAL-USE** (
 
 ## 3. Mailboxes
 
-- `POST /mailboxes` with `{ provider, address, appPassword, label? }`. The server **tests the IMAP and SMTP logins** before saving.
-- The app password is encrypted at rest with **AES-256-GCM**. The key comes from `CREDENTIALS_KEY` in the environment. It is never returned or logged.
-- `GET /mailboxes` (scope `mail:read`) and `DELETE /mailboxes/:id` (scope `mailboxes:write`).
+- `POST /mailboxes` with `{ provider, address, appPassword, label? }` (scope `mailboxes:write`). `provider` is `gmail` or `aruba`; `tiscali` is planned and refused for now.
+  - The server connects to the provider's own IMAP and SMTP hosts from §2. The request can't name a host.
+  - The address is trimmed and lowercased, and is the user name for both logins. Its domain isn't checked against the provider: Google Workspace and Aruba both host custom domains. Gmail app passwords may be typed with the spaces Google shows; Aruba passwords are used exactly as typed.
+  - The server **tests the IMAP and SMTP logins** before saving, with timeouts. A failed login stores nothing. Login refused → `422 mailbox_login_failed`; provider unreachable → `502 mail_server_unreachable`; both name the `protocol` (`imap` or `smtp`). The messages are fixed text: the provider's own wording is never passed on or logged.
+  - A user can register an address once (any provider): a second try is `409 mailbox_exists`, checked before any login. The same address can belong to different users.
+  - Rate-limited per user (same limit as `/auth/*`), because the endpoint makes the server try passwords at the provider.
+- The app password is encrypted at rest with **AES-256-GCM**. The key comes from `CREDENTIALS_KEY` in the environment (required; 32 random bytes, base64). Each value uses a new random IV, and is bound to its user and mailbox, so a ciphertext copied to another record doesn't decrypt. It is never returned or logged.
+- `GET /mailboxes` (scope `mail:read`) lists the caller's mailboxes as `{ "items": […] }`, never with credentials. `watching` is always `false` until the watcher exists (§6.4).
+- `DELETE /mailboxes/:id` (scope `mailboxes:write`) removes the mailbox and its stored credentials. Another user's mailbox is `404`. Deleting its drafts, tracked threads and watcher comes with those features (steps 7 to 9).
 
 ---
 
@@ -256,8 +262,8 @@ Anyone in the world can write the emails an LLM reads, so they may contain promp
 
 ## 9. Security checklist
 
-- Passwords: **argon2id**. API and refresh tokens: stored as SHA-256 hashes. App passwords: AES-256-GCM.
-- Rate limiting (`@fastify/rate-limit`) on `/auth/*` (10/min per IP by default), `/admin/*` (30/min) and `POST /me/password` (same limit as `/auth/*`, counted after the session check, so only logged-in callers use it up). The limit is checked **before** the admin token, so wrong guesses count too. Behind a proxy, `TRUST_PROXY=true` makes it use the real client IP. The store is in memory, which is fine for one server process.
+- Passwords: **argon2id**. API and refresh tokens: stored as SHA-256 hashes. App passwords: AES-256-GCM (`CREDENTIALS_KEY`).
+- Rate limiting (`@fastify/rate-limit`) on `/auth/*` (10/min per IP by default), `/admin/*` (30/min) and `POST /me/password` and `POST /mailboxes` (same limit as `/auth/*`, counted after the guard, so only authenticated callers use it up; `/mailboxes` counts per user). The limit is checked **before** the admin token, so wrong guesses count too. Behind a proxy, `TRUST_PROXY=true` makes it use the real client IP. The store is in memory, which is fine for one server process.
 - Logs hide `Authorization` headers, passwords, app passwords and tokens. The MongoDB URI is never logged or returned (Atlas URIs contain credentials); errors name only its host and database.
 - Every request body is checked against a **zod** schema.
 - HTTPS is required in production, through the host or a reverse proxy.

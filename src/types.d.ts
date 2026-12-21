@@ -2,6 +2,7 @@ import type { Db, MongoClient, ObjectId } from 'mongodb';
 import type { AppConfig } from './config.js';
 import type { Scope } from './auth/scopes.js';
 import type { AuthService } from './services/auth.js';
+import type { MailboxService } from './services/mailboxes.js';
 
 /** The authenticated user of a request, set by the auth guard of the route group. */
 export interface AuthUser {
@@ -17,6 +18,8 @@ declare module 'fastify' {
     mongo: { client: MongoClient; db: Db };
     /** Registration, login and session tokens (src/services/auth.ts). */
     authService: AuthService;
+    /** Mailbox registration and credentials (src/services/mailboxes.ts). */
+    mailboxService: MailboxService;
   }
 
   interface FastifyRequest {

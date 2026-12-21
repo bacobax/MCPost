@@ -1,0 +1,33 @@
+meta {
+  name: Register mailbox (unknown provider)
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/mailboxes
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "provider": "tiscali",
+    "address": "nobody@example.test",
+    "appPassword": "not-a-real-password"
+  }
+}
+
+tests {
+  test("returns 400: only gmail and aruba exist, and nothing is tried at a provider", function () {
+    expect(res.getStatus()).to.equal(400);
+    expect(res.getBody().error).to.equal("validation_failed");
+  });
+}
+
+docs {
+  POST /mailboxes — SPEC §2, §3
+
+  Only "gmail" and "aruba" are accepted ("tiscali" is planned). Validation fails before any login is
+  attempted, so this never opens a connection.
+}

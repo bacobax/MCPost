@@ -1,0 +1,52 @@
+/**
+ * Mail providers — SPEC §2. One adapter per provider; the hosts live here and nowhere else:
+ * a request never names a host, so the server can't be pointed at an arbitrary address.
+ *
+ * Both providers use implicit TLS and log in with the full address and an app password.
+ * Custom domains are fine on either (Google Workspace, Aruba hosting), so the address is not
+ * checked against the provider.
+ *
+ * The planned `threadIdFor` (Gmail X-GM-THRID) and `watchFolders` members of the SPEC interface
+ * arrive with threads (step 8) and the watcher (step 9).
+ */
+
+export const PROVIDER_IDS = ['gmail', 'aruba'] as const;
+export type ProviderId = (typeof PROVIDER_IDS)[number];
+
+export interface MailEndpoint {
+  host: string;
+  port: number;
+  /** true = implicit TLS from the first byte (ports 993 and 465). */
+  secure: boolean;
+}
+
+export interface MailProvider {
+  id: ProviderId;
+  imap: MailEndpoint;
+  smtp: MailEndpoint;
+  auth: 'app-password';
+  /** Cleans up what the user typed. Gmail shows app passwords as four groups of four letters. */
+  normalizePassword(password: string): string;
+}
+
+export const PROVIDERS: Readonly<Record<ProviderId, MailProvider>> = {
+  gmail: {
+    id: 'gmail',
+    imap: { host: 'imap.gmail.com', port: 993, secure: true },
+    smtp: { host: 'smtp.gmail.com', port: 465, secure: true },
+    auth: 'app-password',
+    normalizePassword: (password) => password.replace(/\s+/g, ''),
+  },
+  aruba: {
+    id: 'aruba',
+    imap: { host: 'imaps.aruba.it', port: 993, secure: true },
+    smtp: { host: 'smtps.aruba.it', port: 465, secure: true },
+    auth: 'app-password',
+    // A mailbox password may contain spaces, so it is used exactly as typed.
+    normalizePassword: (password) => password,
+  },
+};
+
+export function getProvider(id: ProviderId): MailProvider {
+  return PROVIDERS[id];
+}

@@ -45,8 +45,17 @@ const envSchema = z.object({
   ARGON2_MEMORY_KIB: z.coerce.number().int().min(8).default(19_456),
   ARGON2_TIME_COST: z.coerce.number().int().min(1).default(2),
 
-  /** Not used yet: AES-256-GCM key for mailbox app passwords (SPEC §3). */
-  CREDENTIALS_KEY: z.string().optional(),
+  /**
+   * AES-256-GCM key for mailbox app passwords (SPEC §3): 32 random bytes, base64.
+   * Generate one with: openssl rand -base64 32
+   */
+  CREDENTIALS_KEY: z
+    .string()
+    .trim()
+    .refine(
+      (v) => /^[A-Za-z0-9+/]+={0,2}$/.test(v) && Buffer.from(v, 'base64').length === 32,
+      'CREDENTIALS_KEY must be 32 random bytes, base64-encoded (generate one with: openssl rand -base64 32)',
+    ),
 });
 
 export interface AppConfig {
@@ -70,7 +79,8 @@ export interface AppConfig {
     refreshTokenTtlDays: number;
     argon2: { memoryCost: number; timeCost: number };
   };
-  credentialsKey: string | undefined;
+  /** Decoded CREDENTIALS_KEY: 32 bytes. */
+  credentialsKey: Buffer;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -101,6 +111,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       refreshTokenTtlDays: e.REFRESH_TOKEN_TTL_DAYS,
       argon2: { memoryCost: e.ARGON2_MEMORY_KIB, timeCost: e.ARGON2_TIME_COST },
     },
-    credentialsKey: e.CREDENTIALS_KEY,
+    credentialsKey: Buffer.from(e.CREDENTIALS_KEY, 'base64'),
   };
 }

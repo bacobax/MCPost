@@ -1,0 +1,24 @@
+meta {
+  name: Remove mailbox (unknown)
+  type: http
+  seq: 6
+}
+
+delete {
+  url: {{baseUrl}}/mailboxes/000000000000000000000001
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("returns 404 for a mailbox that does not exist (also what another user's mailbox gets)", function () {
+    expect(res.getStatus()).to.equal(404);
+    expect(res.getBody().error).to.equal("not_found");
+  });
+}
+
+docs {
+  DELETE /mailboxes/:id — SPEC §1.5, §3
+
+  Someone else's mailbox and a missing one look the same: 404, never 403.
+}

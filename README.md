@@ -2,13 +2,13 @@
 
 A multi-user email server built with Fastify. It reads mail over IMAP, writes drafts, and tracks conversation threads. It has a REST API and an MCP endpoint for LLMs. The full design is in [SPEC.md](SPEC.md).
 
-**Status: step 3 of the build order.** Every route exists; the ones not built yet answer `501` and have their specification written as a comment above them in `src/routes/`. Working so far: the database connection, `GET /health`, rate limiting, the shared error format (SPEC §9), the admin token check, the admin routes for invites and users (SPEC §1.2), registration, login, refresh and logout (SPEC §1.2, §1.3), and the account routes: profile, password change and API token management (SPEC §1.3, §1.4).
+**Status: step 5 of the build order.** Every route exists; the ones not built yet answer `501` and have their specification written as a comment above them in `src/routes/`. Working so far: the database connection, `GET /health`, rate limiting, the shared error format (SPEC §9), the admin token check, the admin routes for invites and users (SPEC §1.2), registration, login, refresh and logout (SPEC §1.2, §1.3), the account routes: profile, password change and API token management (SPEC §1.3, §1.4), the API token check for mail routes (SPEC §1.4), and mailboxes for **Gmail** and **Aruba** (SPEC §2, §3). Messages, drafts, threads and MCP are still stubs.
 
 ## Setup
 
 ```bash
 npm install
-cp .env.example .env   # then fill in ADMIN_TOKEN and JWT_SECRET (openssl rand -base64 48)
+cp .env.example .env   # then fill in ADMIN_TOKEN and JWT_SECRET (openssl rand -base64 48) and CREDENTIALS_KEY (openssl rand -base64 32)
 ```
 
 ## Scripts
@@ -46,6 +46,17 @@ scripts/bru.mjs     command-line runner for the Bruno collection
 Open `api/` as a collection in the Bruno app and select the **local** environment. The `.bru` files are shared on purpose (they are the API documentation and the test suite behind `npm run api:test`), so keep your own values out of them: don't type a real username, password or invite code into a request body or into `local`. For personal values, clone `local` into an environment named **personal** (`api/environments/personal.bru`, git-ignored) and select that one. Tokens and passwords are *secret* variables: their values stay on your machine, never in these files. For local development, set `adminToken` to the `ADMIN_TOKEN` value from `.env`.
 
 `npm run api:test` fills `adminToken` from `.env` by itself. Other secrets can be passed as `BRU_<name>`, for example `BRU_apiToken=mcp_… npm run api:test`. Results are saved to `api/reports/last-run.json`.
+
+### Trying Gmail and Aruba
+
+The automated checks never contact a mail provider. To confirm that a real mailbox can be registered (this logs in to Gmail or Aruba over IMAP and SMTP), do it yourself with your own credentials:
+
+1. **Gmail:** turn on 2-step verification, then create an *app password* (Google account → Security → App passwords). **Aruba:** use the mailbox password.
+2. Run the server (`npm run dev`), log in as a user (Bruno: Auth / Register, Login) and create a full-scope API token (Me / Create API token).
+3. In your own, git-ignored Bruno environment (**personal**, cloned from **local**), set `mailboxProvider` (`gmail` or `aruba`) and `mailboxAddress`, and store the password in the **secret** variable `appPassword`. Then send Mailboxes / Register mailbox. It is skipped while those are unset.
+4. Expect `201` and the mailbox in Mailboxes / List mailboxes. `422 mailbox_login_failed` means the provider refused that IMAP or SMTP login (wrong address or password, or no app password); `502 mail_server_unreachable` means it could not be reached.
+
+From the command line instead: `BRU_appPassword='…' BRU_mailboxAddress=you@gmail.com BRU_mailboxProvider=gmail npm run api:test`. Type the password into Bruno or the shell yourself; it is never stored in a file, and it is kept in the database only encrypted.
 
 Bruno can't act as a real MCP client. Use MCP Inspector for `/mcp`:
 

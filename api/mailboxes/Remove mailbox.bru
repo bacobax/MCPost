@@ -1,7 +1,7 @@
 meta {
   name: Remove mailbox
   type: http
-  seq: 3
+  seq: 5
 }
 
 delete {
@@ -10,14 +10,22 @@ delete {
   auth: inherit
 }
 
+script:pre-request {
+  // Only when Register mailbox ran and saved a real id.
+  if (!/^[a-f0-9]{24}$/.test(bru.getVar("mailboxId") || "")) {
+    bru.runner.skipRequest();
+  }
+}
+
 tests {
-  test("501 until implemented (SPEC §3)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("returns 204", function () {
+    expect(res.getStatus()).to.equal(204);
   });
 }
 
 docs {
   DELETE /mailboxes/:mailboxId — SPEC §3
 
-  Scope mailboxes:write. Stops watcher, deletes credentials, drafts and threads. 204.
+  Scope mailboxes:write. Deletes the mailbox and its stored credentials. 204.
+  Manual: skipped unless Register mailbox ran in this session.
 }

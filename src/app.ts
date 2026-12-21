@@ -12,10 +12,14 @@ import { meRoutes } from './routes/me.js';
 import { mailRoutes } from './routes/mail/index.js';
 import { mcpRoutes } from './routes/mcp.js';
 import { createAuthService } from './services/auth.js';
+import { createMailboxService } from './services/mailboxes.js';
+import { verifyMailLogin, type MailVerifier } from './services/mail-verify.js';
 
 export interface BuildAppOptions {
   /** false = no logging (tests). */
   logger?: boolean;
+  /** Tests the IMAP and SMTP login when a mailbox is registered. Tests pass a fake, so no socket is opened. */
+  mailVerifier?: MailVerifier;
 }
 
 /**
@@ -57,6 +61,7 @@ export async function buildApp(config: AppConfig, opts: BuildAppOptions = {}): P
   await app.register(mongoPlugin, { uri: config.mongodbUri, timeoutMs: config.mongodbTimeoutMs });
   await ensureIndexes(app.mongo.db);
   app.decorate('authService', createAuthService(app.mongo.db, config, app.log));
+  app.decorate('mailboxService', createMailboxService(app.mongo.db, config, opts.mailVerifier ?? verifyMailLogin, app.log));
 
   // Filled in by the auth guard of each route group; null until then. Declared once, at the root,
   // so every plugin shares the same request shape.

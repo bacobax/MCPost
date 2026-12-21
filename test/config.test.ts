@@ -6,13 +6,16 @@ import { testConfig } from './helpers.js';
 
 const ADMIN_TOKEN = 'x'.repeat(40);
 const JWT_SECRET = 'j'.repeat(40);
+const CREDENTIALS_KEY = Buffer.alloc(32, 9).toString('base64');
+const REQUIRED = { ADMIN_TOKEN, JWT_SECRET, CREDENTIALS_KEY };
 
 describe('loadConfig', () => {
   it('applies defaults', () => {
-    const c = loadConfig({ ADMIN_TOKEN, JWT_SECRET });
+    const c = loadConfig({ ...REQUIRED });
     expect(c.mongodbUri).toBe('mongodb://127.0.0.1:27017/mcpost');
     expect(c.rateLimit).toEqual({ authMax: 10, adminMax: 30, window: '1 minute' });
     expect(c.trustProxy).toBe(false);
+    expect(c.credentialsKey).toEqual(Buffer.alloc(32, 9));
     expect(c.auth).toEqual({
       jwtSecret: JWT_SECRET,
       accessTokenTtlSeconds: 900,
@@ -22,9 +25,9 @@ describe('loadConfig', () => {
   });
 
   it('rejects a short admin token without echoing it', () => {
-    expect(() => loadConfig({ ADMIN_TOKEN: 'short-secret', JWT_SECRET })).toThrow(/ADMIN_TOKEN must be at least 32/);
+    expect(() => loadConfig({ ...REQUIRED, ADMIN_TOKEN: 'short-secret' })).toThrow(/ADMIN_TOKEN must be at least 32/);
     try {
-      loadConfig({ ADMIN_TOKEN: 'short-secret', JWT_SECRET });
+      loadConfig({ ...REQUIRED, ADMIN_TOKEN: 'short-secret' });
     } catch (err) {
       expect((err as Error).message).not.toContain('short-secret');
     }
@@ -32,9 +35,9 @@ describe('loadConfig', () => {
 
   it('rejects a MongoDB URI without a database name, without echoing it', () => {
     const uri = 'mongodb+srv://user:hunter2@cluster0.example.net/?retryWrites=true';
-    expect(() => loadConfig({ ADMIN_TOKEN, JWT_SECRET, MONGODB_URI: uri })).toThrow(/must include a database name/);
+    expect(() => loadConfig({ ...REQUIRED, MONGODB_URI: uri })).toThrow(/must include a database name/);
     try {
-      loadConfig({ ADMIN_TOKEN, JWT_SECRET, MONGODB_URI: uri });
+      loadConfig({ ...REQUIRED, MONGODB_URI: uri });
     } catch (err) {
       expect((err as Error).message).not.toContain('hunter2');
     }
@@ -42,8 +45,28 @@ describe('loadConfig', () => {
 });
 
 it('requires JWT_SECRET', () => {
-  expect(() => loadConfig({ ADMIN_TOKEN })).toThrow(/JWT_SECRET/);
-  expect(() => loadConfig({ ADMIN_TOKEN, JWT_SECRET: 'too-short' })).toThrow(/JWT_SECRET must be at least 32/);
+  expect(() => loadConfig({ ADMIN_TOKEN, CREDENTIALS_KEY })).toThrow(/JWT_SECRET/);
+  expect(() => loadConfig({ ...REQUIRED, JWT_SECRET: 'too-short' })).toThrow(/JWT_SECRET must be at least 32/);
+});
+
+describe('CREDENTIALS_KEY', () => {
+  it('is required', () => {
+    expect(() => loadConfig({ ADMIN_TOKEN, JWT_SECRET })).toThrow(/CREDENTIALS_KEY/);
+  });
+
+  it.each([
+    ['too short', Buffer.alloc(16, 1).toString('base64')],
+    ['too long', Buffer.alloc(33, 1).toString('base64')],
+    ['not base64', 'this is not base64 !!!'],
+    ['empty', ''],
+  ])('rejects a key that is %s, without echoing it', (_name, value) => {
+    expect(() => loadConfig({ ...REQUIRED, CREDENTIALS_KEY: value })).toThrow(/CREDENTIALS_KEY must be 32 random bytes/);
+    try {
+      loadConfig({ ...REQUIRED, CREDENTIALS_KEY: value });
+    } catch (err) {
+      if (value) expect((err as Error).message).not.toContain(value);
+    }
+  });
 });
 
 describe('mongo-uri helpers', () => {

@@ -1,4 +1,4 @@
-import type { FastifyInstance, onRequestAsyncHookHandler } from 'fastify';
+import type { FastifyInstance, FastifyRequest, onRequestAsyncHookHandler } from 'fastify';
 import rateLimit from '@fastify/rate-limit';
 import { AppError } from '../lib/errors.js';
 
@@ -29,6 +29,13 @@ export function rateLimitHook(
   groupId: string,
   max: number,
   timeWindow: string,
+  /** What to count by. Default: the client IP. Used after a guard, a user id is fairer than an IP. */
+  keyGenerator?: (request: FastifyRequest) => string,
 ): onRequestAsyncHookHandler {
-  return app.rateLimit({ groupId, max, timeWindow }) as unknown as onRequestAsyncHookHandler;
+  return app.rateLimit({
+    groupId,
+    max,
+    timeWindow,
+    ...(keyGenerator ? { keyGenerator } : {}),
+  }) as unknown as onRequestAsyncHookHandler;
 }

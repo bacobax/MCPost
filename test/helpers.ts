@@ -37,7 +37,7 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       // Cheapest settings the library allows, so tests that hash passwords stay fast.
       argon2: { memoryCost: 8, timeCost: 1 },
     },
-    credentialsKey: undefined,
+    credentialsKey: Buffer.alloc(32, 7),
     ...overrides,
   };
 }

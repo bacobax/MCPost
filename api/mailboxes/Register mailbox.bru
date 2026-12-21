@@ -1,7 +1,7 @@
 meta {
   name: Register mailbox
   type: http
-  seq: 2
+  seq: 4
 }
 
 post {
@@ -12,21 +12,49 @@ post {
 
 body:json {
   {
-    "provider": "gmail",
-    "address": "someone@gmail.com",
+    "provider": "{{mailboxProvider}}",
+    "address": "{{mailboxAddress}}",
     "appPassword": "{{appPassword}}",
-    "label": "Personal"
+    "label": "Bruno test"
+  }
+}
+
+script:pre-request {
+  // This request logs in to a REAL mail provider (Gmail or Aruba). It only runs when you supply
+  // your own details, so a plain `npm run api:test` never contacts a provider.
+  // Set mailboxProvider ("gmail" or "aruba") and mailboxAddress in your own (git-ignored) Bruno
+  // environment, and the secret appPassword; or from the command line:
+  //   BRU_appPassword='…' BRU_mailboxAddress=you@gmail.com BRU_mailboxProvider=gmail npm run api:test
+  const password = bru.getEnvVar("appPassword") || bru.getVar("appPassword");
+  const address = bru.getEnvVar("mailboxAddress") || "";
+  if (!password || !address || address.startsWith("paste-")) {
+    bru.runner.skipRequest();
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 201) {
+    bru.setVar("mailboxId", res.getBody().id);
   }
 }
 
 tests {
-  test("501 until implemented (SPEC §3)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("returns 201 and never the password", function () {
+    expect(res.getStatus()).to.equal(201);
+    const body = res.getBody();
+    expect(body.id).to.match(/^[a-f0-9]{24}$/);
+    expect(body.provider).to.equal(bru.getEnvVar("mailboxProvider"));
+    expect(JSON.stringify(body)).to.not.contain(bru.getEnvVar("appPassword"));
   });
 }
 
 docs {
-  POST /mailboxes — SPEC §3
+  POST /mailboxes — SPEC §2, §3
 
-  Scope mailboxes:write. Tests IMAP + SMTP login first. appPassword is encrypted at rest and never returned.
+  Manual: skipped unless `mailboxAddress` (not the placeholder) and the secret `appPassword` are set.
+  Scope mailboxes:write. Tests the IMAP and SMTP logins first, then stores the password encrypted.
+  201 { id, provider, address, label, createdAt, watching }. Saves `mailboxId`.
+  Gmail: an app password (2-step verification must be on). Aruba: the mailbox password.
+  Wrong login → 422 mailbox_login_failed; provider unreachable → 502 mail_server_unreachable;
+  address already registered → 409 mailbox_exists.
 }

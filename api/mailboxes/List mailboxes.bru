@@ -11,13 +11,19 @@ get {
 }
 
 tests {
-  test("501 until implemented (SPEC §3)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("returns { items } and never credentials", function () {
+    const body = res.getBody();
+    expect(body.items).to.be.an("array");
+    expect(JSON.stringify(body)).to.not.contain("credEnc");
+    expect(JSON.stringify(body)).to.not.contain("appPassword");
   });
 }
 
 docs {
   GET /mailboxes — SPEC §3
 
-  Scope mail:read. Never returns credentials.
+  Scope mail:read. 200 { items: [{ id, provider, address, label, createdAt, watching }] }, never credentials.
 }

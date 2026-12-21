@@ -24,11 +24,11 @@ describe('requireApiToken', () => {
   });
   afterAll(() => closeTestApp(app));
   beforeEach(async () => {
-    await Promise.all([c.users.deleteMany({}), c.apiTokens.deleteMany({}), c.sessions.deleteMany({})]);
+    await Promise.all([c.users.deleteMany({}), c.apiTokens.deleteMany({}), c.sessions.deleteMany({}), c.mailboxes.deleteMany({})]);
   });
 
   const list = (headers?: Record<string, string>) =>
-    app.inject({ method: 'GET', url: '/messages', ...(headers ? { headers } : {}) });
+    app.inject({ method: 'GET', url: '/mailboxes', ...(headers ? { headers } : {}) });
 
   async function aliceWith(scopes: readonly Scope[], opts?: { expiresAt?: Date | null }) {
     const userId = await seedUser(app, 'alice');
@@ -80,16 +80,16 @@ describe('requireApiToken', () => {
   });
 
   describe('a valid token', () => {
-    it('passes the guard (the route itself is still a 501 stub)', async () => {
+    it('passes, and only sees its own user', async () => {
       const alice = await aliceWith(['mail:read']);
       const res = await list(bearer(alice.token));
-      expect(res.statusCode).toBe(501);
-      expect(res.json().error).toBe('not_implemented'); // past the guard, into the stub
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({ items: [] });
     });
 
     it('a token that expires in the future works; one that expired does not', async () => {
       const future = await aliceWith(['mail:read'], { expiresAt: new Date(Date.now() + 3_600_000) });
-      expect((await list(bearer(future.token))).statusCode).toBe(501);
+      expect((await list(bearer(future.token))).statusCode).toBe(200);
       await c.apiTokens.updateOne({ _id: future.id }, { $set: { expiresAt: new Date(Date.now() - 1000) } });
       expect((await list(bearer(future.token))).statusCode).toBe(401);
     });
@@ -119,7 +119,7 @@ describe('requireApiToken', () => {
       const { token: oldValue, id } = await seedApiToken(app, userId, ['mail:read']);
       const rotated = await rotateApiToken(app.mongo.db, userId, id);
       expect((await list(bearer(oldValue))).statusCode).toBe(401);
-      expect((await list(bearer(rotated!.token))).statusCode).toBe(501);
+      expect((await list(bearer(rotated!.token))).statusCode).toBe(200);
     });
 
     it('the token value is never stored: only its hash', async () => {

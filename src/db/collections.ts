@@ -1,5 +1,6 @@
 import type { Collection, Db, ObjectId } from 'mongodb';
 import type { Scope } from '../auth/scopes.js';
+import type { ProviderId } from '../providers/index.js';
 
 /*
  * MongoDB collections and their document shapes — SPEC §10.
@@ -65,11 +66,25 @@ export interface ApiTokenDoc {
   revokedAt: Date | null;
 }
 
+/** A registered mailbox (SPEC §3). The app password is stored only encrypted. */
+export interface MailboxDoc {
+  _id: ObjectId;
+  userId: ObjectId;
+  provider: ProviderId;
+  /** Trimmed and lowercased. Unique per user. */
+  address: string;
+  /** AES-256-GCM, `v1.<iv>.<tag>.<ciphertext>` (src/lib/crypto.ts). Never returned by the API. */
+  credEnc: string;
+  label: string | null;
+  createdAt: Date;
+}
+
 export interface Collections {
   invites: Collection<InviteDoc>;
   users: Collection<UserDoc>;
   sessions: Collection<SessionDoc>;
   apiTokens: Collection<ApiTokenDoc>;
+  mailboxes: Collection<MailboxDoc>;
 }
 
 export function collections(db: Db): Collections {
@@ -78,6 +93,7 @@ export function collections(db: Db): Collections {
     users: db.collection<UserDoc>('users'),
     sessions: db.collection<SessionDoc>('sessions'),
     apiTokens: db.collection<ApiTokenDoc>('apiTokens'),
+    mailboxes: db.collection<MailboxDoc>('mailboxes'),
   };
 }
 
@@ -98,5 +114,6 @@ export async function ensureIndexes(db: Db): Promise<void> {
     c.sessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, name: 'expiresAt_ttl' }),
     c.apiTokens.createIndex({ userId: 1 }, { name: 'userId' }),
     c.apiTokens.createIndex({ tokenHash: 1 }, { unique: true, name: 'tokenHash_unique' }),
+    c.mailboxes.createIndex({ userId: 1, address: 1 }, { unique: true, name: 'userId_address_unique' }),
   ]);
 }

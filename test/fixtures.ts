@@ -24,9 +24,9 @@ export const ROUTES: Array<[method: string, url: string, spec: string, guard: Gu
   ['POST', '/me/api-tokens/0123456789abcdef01234567/rotate', '§1.4', 'session', false],
   ['DELETE', '/me/api-tokens/0123456789abcdef01234567', '§1.4', 'session', false],
   // mailboxes — §3
-  ['GET', '/mailboxes', '§3', 'apiToken', true],
-  ['POST', '/mailboxes', '§3', 'apiToken', true],
-  ['DELETE', '/mailboxes/mbx1', '§3', 'apiToken', true],
+  ['GET', '/mailboxes', '§3', 'apiToken', false],
+  ['POST', '/mailboxes', '§3', 'apiToken', false],
+  ['DELETE', '/mailboxes/0123456789abcdef01234567', '§3', 'apiToken', false],
   // messages — §4
   ['GET', '/messages', '§4', 'apiToken', true],
   ['GET', '/mailboxes/mbx1/messages', '§4', 'apiToken', true],
