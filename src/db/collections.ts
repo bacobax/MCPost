@@ -1,4 +1,5 @@
 import type { Collection, Db, ObjectId } from 'mongodb';
+import type { Scope } from '../auth/scopes.js';
 
 /*
  * MongoDB collections and their document shapes — SPEC §10.
@@ -46,10 +47,21 @@ export interface SessionDoc {
   revokedAt: Date | null;
 }
 
-/** API tokens (step 3). Only the fields step 1 needs are typed so far. */
+/** User API tokens (SPEC §1.4). The `mcp_…` value itself is never stored. */
 export interface ApiTokenDoc {
   _id: ObjectId;
   userId: ObjectId;
+  name: string;
+  /** SHA-256 hex of the token value. */
+  tokenHash: string;
+  /** First characters of the token (`mcp_Ab3x`), so the user can tell tokens apart in a list. */
+  prefix: string;
+  scopes: Scope[];
+  createdAt: Date;
+  /** null = never expires. */
+  expiresAt: Date | null;
+  /** Set by requireApiToken (step 4). */
+  lastUsedAt: Date | null;
   revokedAt: Date | null;
 }
 
@@ -85,5 +97,6 @@ export async function ensureIndexes(db: Db): Promise<void> {
     // Expired refresh tokens are useless, so MongoDB may delete them (unlike invites).
     c.sessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, name: 'expiresAt_ttl' }),
     c.apiTokens.createIndex({ userId: 1 }, { name: 'userId' }),
+    c.apiTokens.createIndex({ tokenHash: 1 }, { unique: true, name: 'tokenHash_unique' }),
   ]);
 }

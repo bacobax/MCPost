@@ -1,0 +1,24 @@
+meta {
+  name: Revoke API token
+  type: http
+  seq: 1
+}
+
+delete {
+  url: {{baseUrl}}/me/api-tokens/{{apiTokenId}}
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("returns 204", function () {
+    expect(res.getStatus()).to.equal(204);
+  });
+}
+
+docs {
+  DELETE /me/api-tokens/:apiTokenId — SPEC §1.4
+
+  204, also when it was already revoked. Someone else's or unknown token → 404. Malformed id → 400.
+  Lives in Sign out, so the Mailboxes, Messages, Drafts, Threads and MCP folders can still use `apiToken` first.
+}

@@ -9,7 +9,7 @@ import { bearerToken, matchesDigest, sha256 } from '../lib/tokens.js';
  * encapsulated scope, so a tier's credential can never leak into another tier's routes.
  * Rate limits, where a tier has one, are registered before the guard (see src/plugins/rate-limit.ts).
  *
- * Status: requireAdminToken is real (step 1). The other two still let requests through.
+ * Status: requireAdminToken (step 1) and requireSession (step 3) are real; requireApiToken still lets requests through.
  */
 
 /** SHA-256 of the configured admin token, computed once per config object. */
@@ -45,16 +45,29 @@ export async function requireAdminToken(request: FastifyRequest, reply: FastifyR
 
 /**
  * Tier: session — SPEC §1.3. Registered on /me/* only.
- * TODO (step 3):
- *  - Verify the short-lived access JWT (jose, 15 min) from `Authorization: Bearer <jwt>`.
- *  - Reject API tokens (`mcp_…`) and the admin token here with 401: API tokens can never
- *    manage API tokens (SPEC §1.4), so an LLM cannot widen its own rights.
- *  - Load the user on every request and reject if `disabled` (revoking sessions on disable
- *    is not enough on its own: an access JWT stays valid until it expires).
- *  - Attach `request.user = { id, username }`.
+ *  - Accepts only a session access token (HS256 JWT) in `Authorization: Bearer <jwt>`.
+ *  - The admin token gets 403 (SPEC §1.1). API tokens (`mcp_…`) and anything else that is not a
+ *    valid access token get 401: API tokens can never manage API tokens (SPEC §1.4), so an LLM
+ *    cannot widen its own rights.
+ *  - On every request the user is loaded and must be enabled, and the token's session family must
+ *    still have a live refresh token (logout, password change and disabling revoke them). A JWT
+ *    alone is therefore not enough.
+ *  - Sets `request.user` and `request.session`. The presented value is never logged or echoed.
  */
-export async function requireSession(_request: FastifyRequest, _reply: FastifyReply): Promise<void> {
-  // pass-through (scaffold)
+export async function requireSession(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+  const presented = bearerToken(request.headers.authorization);
+  if (!presented) throw unauthorized(reply, 'Missing or invalid session token');
+
+  if (matchesDigest(presented, adminDigest(request.server.config))) {
+    request.log.warn('admin token presented on a user route');
+    throw new AppError(403, 'forbidden', 'The admin token is only accepted on /admin');
+  }
+  if (presented.startsWith('mcp_')) throw unauthorized(reply, 'API tokens are not accepted here: log in for a session token');
+
+  const principal = await request.server.authService.verifyAccessToken(presented);
+  if (!principal) throw unauthorized(reply, 'Missing or invalid session token');
+  request.user = principal.user;
+  request.session = { familyId: principal.familyId };
 }
 
 /**

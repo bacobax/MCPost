@@ -1,0 +1,123 @@
+import { ObjectId, type Db } from 'mongodb';
+import type { Scope } from '../auth/scopes.js';
+import { collections, type ApiTokenDoc } from '../db/collections.js';
+import { randomSecret, sha256Hex } from '../lib/tokens.js';
+
+/**
+ * User API tokens — SPEC §1.4. The `mcp_…` value is returned once, at creation or rotation;
+ * only its SHA-256 hash is stored, and no view here ever contains the hash.
+ * Every query is filtered by `userId`: another user's token is simply not found.
+ */
+
+export interface ApiTokenView {
+  id: string;
+  name: string;
+  scopes: Scope[];
+  prefix: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+  revokedAt: string | null;
+}
+
+type ViewDoc = Pick<
+  ApiTokenDoc,
+  '_id' | 'name' | 'scopes' | 'prefix' | 'createdAt' | 'lastUsedAt' | 'expiresAt' | 'revokedAt'
+>;
+
+/** Excludes `tokenHash`, so it is never read for a response. */
+const VIEW_PROJECTION = {
+  name: 1,
+  scopes: 1,
+  prefix: 1,
+  createdAt: 1,
+  lastUsedAt: 1,
+  expiresAt: 1,
+  revokedAt: 1,
+} as const;
+
+const iso = (d: Date | null) => (d ? d.toISOString() : null);
+
+function toView(doc: ViewDoc): ApiTokenView {
+  return {
+    id: doc._id.toHexString(),
+    name: doc.name,
+    scopes: doc.scopes,
+    prefix: doc.prefix,
+    createdAt: doc.createdAt.toISOString(),
+    lastUsedAt: iso(doc.lastUsedAt),
+    expiresAt: iso(doc.expiresAt),
+    revokedAt: iso(doc.revokedAt),
+  };
+}
+
+const TOKEN_PREFIX = 'mcp';
+const DISPLAY_PREFIX_LENGTH = 8; // "mcp_" + 4 random characters
+
+/** Creates a token. Returns its view and the value, which the caller must show once. */
+export async function createApiToken(
+  db: Db,
+  userId: ObjectId,
+  input: { name: string; scopes: readonly Scope[]; expiresAt: Date | null },
+): Promise<{ view: ApiTokenView; token: string }> {
+  const token = randomSecret(TOKEN_PREFIX);
+  const doc: ApiTokenDoc = {
+    _id: new ObjectId(),
+    userId,
+    name: input.name,
+    tokenHash: sha256Hex(token),
+    prefix: token.slice(0, DISPLAY_PREFIX_LENGTH),
+    scopes: [...new Set(input.scopes)],
+    createdAt: new Date(),
+    expiresAt: input.expiresAt,
+    lastUsedAt: null,
+    revokedAt: null,
+  };
+  await collections(db).apiTokens.insertOne(doc);
+  return { view: toView(doc), token };
+}
+
+/** The user's tokens, oldest first, including revoked and expired ones (they show their dates). */
+export async function listApiTokens(db: Db, userId: ObjectId): Promise<ApiTokenView[]> {
+  const docs = await collections(db)
+    .apiTokens.find({ userId }, { projection: VIEW_PROJECTION, sort: { createdAt: 1 } })
+    .toArray();
+  return docs.map(toView);
+}
+
+/**
+ * Replaces a token's value, in one atomic write: the old value stops working at once.
+ * Only a token that is neither revoked nor expired can be rotated, so rotation never brings
+ * a revoked token back. Returns null if there is no such token for this user.
+ */
+export async function rotateApiToken(
+  db: Db,
+  userId: ObjectId,
+  id: ObjectId,
+): Promise<{ id: string; token: string } | null> {
+  const token = randomSecret(TOKEN_PREFIX);
+  const now = new Date();
+  const doc = await collections(db).apiTokens.findOneAndUpdate(
+    { _id: id, userId, revokedAt: null, $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] },
+    {
+      $set: {
+        tokenHash: sha256Hex(token),
+        prefix: token.slice(0, DISPLAY_PREFIX_LENGTH),
+        lastUsedAt: null,
+      },
+    },
+    { projection: { _id: 1 } },
+  );
+  return doc ? { id: doc._id.toHexString(), token } : null;
+}
+
+/**
+ * Revokes a token. Idempotent: revoking an already revoked token succeeds.
+ * Returns false if the user has no such token.
+ */
+export async function revokeApiToken(db: Db, userId: ObjectId, id: ObjectId): Promise<boolean> {
+  const { apiTokens } = collections(db);
+  const res = await apiTokens.updateOne({ _id: id, userId, revokedAt: null }, { $set: { revokedAt: new Date() } });
+  if (res.modifiedCount > 0) return true;
+  return (await apiTokens.countDocuments({ _id: id, userId }, { limit: 1 })) > 0;
+}

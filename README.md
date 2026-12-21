@@ -2,7 +2,7 @@
 
 A multi-user email server built with Fastify. It reads mail over IMAP, writes drafts, and tracks conversation threads. It has a REST API and an MCP endpoint for LLMs. The full design is in [SPEC.md](SPEC.md).
 
-**Status: step 2 of the build order.** Every route exists; the ones not built yet answer `501` and have their specification written as a comment above them in `src/routes/`. Working so far: the database connection, `GET /health`, rate limiting, the shared error format (SPEC §9), the admin token check, the admin routes for invites and users (SPEC §1.2), and registration, login, refresh and logout (SPEC §1.2, §1.3).
+**Status: step 3 of the build order.** Every route exists; the ones not built yet answer `501` and have their specification written as a comment above them in `src/routes/`. Working so far: the database connection, `GET /health`, rate limiting, the shared error format (SPEC §9), the admin token check, the admin routes for invites and users (SPEC §1.2), registration, login, refresh and logout (SPEC §1.2, §1.3), and the account routes: profile, password change and API token management (SPEC §1.3, §1.4).
 
 ## Setup
 
@@ -31,9 +31,9 @@ src/
   plugins/          MongoDB connection, rate limiting
   db/collections.ts collection document types and indexes (SPEC §10)
   repositories/     all database access (invites, users, sessions, …)
-  services/         business logic (auth.ts: register, login, refresh, logout)
+  services/         business logic (auth.ts: register, login, refresh, logout, session check, password change)
   lib/errors.ts     shared error format (SPEC §9.1)
-  auth/guards.ts    one auth guard per tier (placeholders for now)
+  auth/guards.ts    one auth guard per tier (the API token guard is still a placeholder)
   auth/scopes.ts    API token scopes and the LLM preset
   routes/           admin, auth, me, mail/{mailboxes,messages,drafts,threads}, mcp
 test/               Vitest tests

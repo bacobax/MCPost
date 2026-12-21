@@ -77,6 +77,28 @@ export async function isSessionRevoked(db: Db, sessionId: ObjectId): Promise<boo
   return !doc || doc.revokedAt !== null;
 }
 
+/**
+ * Whether a session family still has a live refresh token. Logout, password change, reuse
+ * detection and the admin disabling a user all revoke the tokens, so a family with none left
+ * is over, and so is its access token (SPEC §1.3).
+ */
+export async function isFamilyActive(db: Db, familyId: ObjectId, userId: ObjectId): Promise<boolean> {
+  const n = await collections(db).sessions.countDocuments(
+    { familyId, userId, revokedAt: null, expiresAt: { $gt: new Date() } },
+    { limit: 1 },
+  );
+  return n > 0;
+}
+
+/** Revokes every session of the user except one family (password change keeps the caller logged in). */
+export async function revokeOtherSessions(db: Db, userId: ObjectId, keepFamilyId: ObjectId): Promise<number> {
+  const res = await collections(db).sessions.updateMany(
+    { userId, familyId: { $ne: keepFamilyId }, revokedAt: null },
+    { $set: { revokedAt: new Date() } },
+  );
+  return res.modifiedCount;
+}
+
 export async function revokeFamily(db: Db, familyId: ObjectId): Promise<void> {
   await collections(db).sessions.updateMany({ familyId, revokedAt: null }, { $set: { revokedAt: new Date() } });
 }

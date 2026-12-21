@@ -11,13 +11,25 @@ get {
 }
 
 tests {
-  test("501 until implemented (SPEC §1.4)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("lists the token made by Create API token, without its value", function () {
+    const items = res.getBody().items;
+    const mine = items.find((t) => t.id === bru.getVar("apiTokenId"));
+    expect(mine).to.not.equal(undefined);
+    expect(mine.name).to.equal("bruno-dev");
+    expect(mine.prefix).to.match(/^mcp_/);
+    expect(mine.revokedAt).to.equal(null);
+    expect(JSON.stringify(res.getBody())).to.not.contain(bru.getVar("apiToken"));
+    expect(mine).to.not.have.property("token");
+    expect(mine).to.not.have.property("tokenHash");
   });
 }
 
 docs {
   GET /me/api-tokens — SPEC §1.4
 
-  Never returns token values.
+  200 { items: [{ id, name, scopes, prefix, createdAt, lastUsedAt, expiresAt, revokedAt }] }.
+  Never returns token values. Includes revoked and expired tokens, oldest first.
 }

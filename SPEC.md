@@ -48,14 +48,20 @@ Rules:
 - `POST /auth/refresh` **rotates** the refresh token: the old one stops working, and the new one joins the same family. If an old refresh token is used again, every session of that user is revoked, because the token has been stolen.
   - Two refreshes sent at the same moment with one token count as reuse too: at most one gets tokens, and those are revoked straight away.
   - Unknown, expired or revoked tokens, and tokens of a disabled user, → `401 invalid_refresh_token`.
-- `POST /auth/logout` revokes the refresh token's whole family and answers 204, even for an unknown token. The access token stays valid until it expires (at most 15 min); from step 3, `/me` also rejects access tokens whose family was revoked.
+- `POST /auth/logout` revokes the refresh token's whole family and answers 204, even for an unknown token. The access token stays valid until it expires (at most 15 min); `/me` rejects access tokens whose family was revoked, or whose user is disabled, on every request, so logout, a password change and disabling a user take effect at once.
 - Session tokens are only for account management (`/me/*`): changing the password and managing API tokens. **They can't call mail routes or `/mcp`.**
+- `/me/*` accepts only an access token. The admin token gets `403` (§1.1); an API token, a refresh token, a forged, expired or malformed JWT, or no token gets `401`. On every request the user must exist and be enabled, and the token's session family must still have a live refresh token.
+- `POST /me/password` needs the current password (wrong → `401 invalid_credentials`) and a new one that follows the register rule (12–256 characters). It revokes every **other** session of the user and keeps the caller's. API tokens are not touched. It is rate-limited like `/auth/*`, because a stolen access token could otherwise be used to guess the current password.
 
 ### 1.4 User API tokens
 - Created by the user from their account (`POST /me/api-tokens`), with a name, scopes and an optional expiry date.
 - Format: `mcp_<random>`. The full value is shown **once** and stored only as a SHA-256 hash.
 - A user can hold several: one for their own scripts, one per LLM client, and so on. Each can be listed, rotated (`POST /me/api-tokens/:id/rotate`) or revoked.
 - **An API token can't create, rotate or revoke API tokens.** Only a session can, so an LLM can't give itself more rights.
+- **Create:** `name` (1–64 characters), exactly one of `scopes` (a non-empty list from the table below) or `preset` (`llm` or `full`), and an optional `expiresAt` that must be in the future. The response is the only time the value is shown. `prefix` (the first characters of the token) is what the list shows to tell tokens apart.
+- **Rotate:** replaces the value in one atomic write, so the old value stops working at once; name, scopes and expiry stay and `lastUsedAt` resets. A revoked or expired token can't be rotated (`404`), so rotation never brings a revoked token back.
+- **Revoke:** idempotent (`204` again for a revoked token). Revoked tokens stay in the list with their `revokedAt`.
+- Another user's token always answers `404` (§1.5).
 
 **Scopes**
 
@@ -88,7 +94,7 @@ Every mailbox, draft and thread has a `userId`. Every query is filtered by the c
 | `POST /auth/logout` | Refresh token | End the session |
 | `GET /me` | Session | Profile |
 | `POST /me/password` | Session | Change password; revokes the user's other sessions |
-| `GET`, `POST /me/api-tokens` | Session | List or create API tokens |
+| `GET`, `POST /me/api-tokens` | Session | List or create API tokens (list: `{ "items": […] }`) |
 | `POST /me/api-tokens/:id/rotate` | Session | Replace a token's value |
 | `DELETE /me/api-tokens/:id` | Session | Revoke a token |
 
@@ -241,7 +247,7 @@ Anyone in the world can write the emails an LLM reads, so they may contain promp
 ## 9. Security checklist
 
 - Passwords: **argon2id**. API and refresh tokens: stored as SHA-256 hashes. App passwords: AES-256-GCM.
-- Rate limiting (`@fastify/rate-limit`) on `/auth/*` (10/min per IP by default) and `/admin/*` (30/min). The limit is checked **before** the admin token, so wrong guesses count too. Behind a proxy, `TRUST_PROXY=true` makes it use the real client IP. The store is in memory, which is fine for one server process.
+- Rate limiting (`@fastify/rate-limit`) on `/auth/*` (10/min per IP by default), `/admin/*` (30/min) and `POST /me/password` (same limit as `/auth/*`, counted after the session check, so only logged-in callers use it up). The limit is checked **before** the admin token, so wrong guesses count too. Behind a proxy, `TRUST_PROXY=true` makes it use the real client IP. The store is in memory, which is fine for one server process.
 - Logs hide `Authorization` headers, passwords, app passwords and tokens. The MongoDB URI is never logged or returned (Atlas URIs contain credentials); errors name only its host and database.
 - Every request body is checked against a **zod** schema.
 - HTTPS is required in production, through the host or a reverse proxy.
@@ -277,7 +283,7 @@ The server refuses to start if the database can't be reached within `MONGODB_TIM
 | `users` | `_id, username (unique), passwordHash, disabled, createdAt` |
 | `invites` | `_id, codeHash (unique), createdAt, expiresAt, usedAt, usedBy, revokedAt`. No TTL: expired and used invites are kept as history; status (`revoked` > `used` > `expired` > `open`) is worked out when reading. |
 | `sessions` | One document per refresh token: `_id, userId, familyId, refreshHash (unique), createdAt, expiresAt (TTL), rotatedAt, revokedAt`. Expired ones are deleted by MongoDB. |
-| `apiTokens` | `_id, userId, name, tokenHash, scopes[], expiresAt, lastUsedAt, revokedAt` |
+| `apiTokens` | `_id, userId, name, tokenHash (unique), prefix, scopes[], createdAt, expiresAt, lastUsedAt, revokedAt`. Revoked tokens are kept (they show in the list with `revokedAt`). |
 | `mailboxes` | `_id, userId, provider, address, credEnc, label, createdAt` |
 | `drafts` | `_id, userId, mailboxId, to, cc, bcc, subject, text, inReplyTo, references, providerUid?, status (draft/sent), updatedAt` |
 | `threads` | `_id, userId, mailboxId, subject, gmThreadId?, knownMessageIds[], status (active/paused), unread, lastActivityAt` |

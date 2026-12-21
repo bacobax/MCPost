@@ -1,7 +1,14 @@
-import type { Db, MongoClient } from 'mongodb';
+import type { Db, MongoClient, ObjectId } from 'mongodb';
 import type { AppConfig } from './config.js';
 import type { Scope } from './auth/scopes.js';
 import type { AuthService } from './services/auth.js';
+
+/** The authenticated user of a request, set by the auth guard of the route group. */
+export interface AuthUser {
+  id: ObjectId;
+  username: string;
+  createdAt: Date;
+}
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -10,6 +17,13 @@ declare module 'fastify' {
     mongo: { client: MongoClient; db: Db };
     /** Registration, login and session tokens (src/services/auth.ts). */
     authService: AuthService;
+  }
+
+  interface FastifyRequest {
+    /** Set by requireSession (/me/*) and, from step 4, requireApiToken. null until a guard has run. */
+    user: AuthUser | null;
+    /** Set by requireSession: the login (refresh-token family) this access token belongs to. */
+    session: { familyId: ObjectId } | null;
   }
 
   interface FastifyContextConfig {

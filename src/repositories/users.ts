@@ -72,6 +72,27 @@ export async function findUserForLogin(
   );
 }
 
+/** The user behind a session, if they exist and are enabled (SPEC §1.3). No secrets are read. */
+export async function findActiveUser(
+  db: Db,
+  id: ObjectId,
+): Promise<Pick<UserDoc, '_id' | 'username' | 'createdAt'> | null> {
+  return collections(db).users.findOne(
+    { _id: id, disabled: false },
+    { projection: { username: 1, createdAt: 1 } },
+  );
+}
+
+/** For password change only: the stored hash, or null if the user doesn't exist. */
+export async function findPasswordHash(db: Db, id: ObjectId): Promise<string | null> {
+  const doc = await collections(db).users.findOne({ _id: id }, { projection: { passwordHash: 1 } });
+  return doc?.passwordHash ?? null;
+}
+
+export async function setPasswordHash(db: Db, id: ObjectId, passwordHash: string): Promise<void> {
+  await collections(db).users.updateOne({ _id: id }, { $set: { passwordHash } });
+}
+
 /** Whether a user exists and is enabled. */
 export async function isUserActive(db: Db, id: ObjectId): Promise<boolean> {
   const doc = await collections(db).users.findOne({ _id: id }, { projection: { disabled: 1 } });

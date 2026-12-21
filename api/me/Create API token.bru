@@ -1,7 +1,7 @@
 meta {
   name: Create API token
   type: http
-  seq: 4
+  seq: 2
 }
 
 post {
@@ -17,14 +17,32 @@ body:json {
   }
 }
 
+script:post-response {
+  // The token value is shown only once. Keep it for the mail folders (runtime only, never in a file).
+  if (res.getStatus() === 201) {
+    bru.setVar("apiTokenId", res.getBody().id);
+    bru.setVar("apiToken", res.getBody().token);
+  }
+}
+
 tests {
-  test("501 until implemented (SPEC §1.4)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("returns 201", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+  test("returns the token once, with the llm scopes", function () {
+    const body = res.getBody();
+    expect(body.token).to.match(/^mcp_[A-Za-z0-9_-]{43}$/);
+    expect(body.id).to.match(/^[a-f0-9]{24}$/);
+    expect(body.scopes).to.have.members(["mail:read", "drafts:write", "threads:read", "threads:write"]);
+    expect(body.expiresAt).to.equal(null);
   });
 }
 
 docs {
   POST /me/api-tokens — SPEC §1.4
 
-  Exactly one of scopes / preset. 201 { id, name, scopes, expiresAt, token } — token shown once. Once implemented, the post-response script stores it as apiToken.
+  Body: { name, scopes? | preset?: "llm" | "full", expiresAt? } — exactly one of scopes / preset.
+  201 { id, name, scopes, expiresAt, token }. `token` ("mcp_…") is shown once; only its hash is stored.
+  The post-response script saves `apiTokenId` and `apiToken` as runtime variables.
+  No scopes and no preset, both, an unknown scope, or an expiry in the past → 400.
 }

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { ObjectId } from 'mongodb';
-import { collections, type InviteDoc, type SessionDoc, type UserDoc } from '../src/db/collections.js';
+import { collections, type ApiTokenDoc, type InviteDoc, type SessionDoc, type UserDoc } from '../src/db/collections.js';
 import { sha256Hex } from '../src/lib/tokens.js';
 import { buildTestApp, closeTestApp, testConfig } from './helpers.js';
 
@@ -40,6 +40,22 @@ describe('admin routes', () => {
     };
     await c.users.insertOne(doc);
     return doc;
+  }
+
+  function apiTokenFor(userId: ObjectId, revokedAt: Date | null = null): ApiTokenDoc {
+    const _id = new ObjectId();
+    return {
+      _id,
+      userId,
+      name: 'test',
+      tokenHash: sha256Hex(_id.toHexString()),
+      prefix: 'mcp_test',
+      scopes: ['mail:read'],
+      createdAt: new Date(),
+      expiresAt: null,
+      lastUsedAt: null,
+      revokedAt,
+    };
   }
 
   function sessionFor(userId: ObjectId): SessionDoc {
@@ -270,8 +286,8 @@ describe('admin routes', () => {
       const bob = await insertUser('bob');
       await c.sessions.insertMany([sessionFor(alice._id), sessionFor(bob._id)]);
       await c.apiTokens.insertMany([
-        { _id: new ObjectId(), userId: alice._id, revokedAt: null },
-        { _id: new ObjectId(), userId: bob._id, revokedAt: null },
+        apiTokenFor(alice._id),
+        apiTokenFor(bob._id),
       ]);
 
       const res = await app.inject({
@@ -296,7 +312,7 @@ describe('admin routes', () => {
 
     it('re-enabling sets disabled=false and does not restore revoked credentials', async () => {
       const alice = await insertUser('alice', true);
-      await c.apiTokens.insertOne({ _id: new ObjectId(), userId: alice._id, revokedAt: new Date() });
+      await c.apiTokens.insertOne(apiTokenFor(alice._id, new Date()));
       const res = await app.inject({
         method: 'PATCH',
         url: `/admin/users/${alice._id.toHexString()}`,

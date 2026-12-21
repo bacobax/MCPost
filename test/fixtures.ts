@@ -17,12 +17,12 @@ export const ROUTES: Array<[method: string, url: string, spec: string, guard: Gu
   ['POST', '/auth/refresh', '§1.3', 'public', false],
   ['POST', '/auth/logout', '§1.3', 'public', false],
   // me — §1.3, §1.4
-  ['GET', '/me', '§1.3', 'session', true],
-  ['POST', '/me/password', '§1.3', 'session', true],
-  ['GET', '/me/api-tokens', '§1.4', 'session', true],
-  ['POST', '/me/api-tokens', '§1.4', 'session', true],
-  ['POST', '/me/api-tokens/tok1/rotate', '§1.4', 'session', true],
-  ['DELETE', '/me/api-tokens/tok1', '§1.4', 'session', true],
+  ['GET', '/me', '§1.3', 'session', false],
+  ['POST', '/me/password', '§1.3', 'session', false],
+  ['GET', '/me/api-tokens', '§1.4', 'session', false],
+  ['POST', '/me/api-tokens', '§1.4', 'session', false],
+  ['POST', '/me/api-tokens/0123456789abcdef01234567/rotate', '§1.4', 'session', false],
+  ['DELETE', '/me/api-tokens/0123456789abcdef01234567', '§1.4', 'session', false],
   // mailboxes — §3
   ['GET', '/mailboxes', '§3', 'apiToken', true],
   ['POST', '/mailboxes', '§3', 'apiToken', true],

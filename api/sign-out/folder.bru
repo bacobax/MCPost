@@ -1,0 +1,13 @@
+meta {
+  name: Sign out
+  seq: 10
+}
+
+auth {
+  mode: none
+}
+
+docs {
+  SPEC §1.3. Runs last: logging out revokes the session that the Me folder uses, so this folder
+  comes after every request that needs `accessToken`.
+}

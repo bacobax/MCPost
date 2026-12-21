@@ -1,7 +1,7 @@
 meta {
   name: Rotate API token
   type: http
-  seq: 5
+  seq: 4
 }
 
 post {
@@ -10,14 +10,27 @@ post {
   auth: inherit
 }
 
+script:post-response {
+  if (res.getStatus() === 200) {
+    bru.setVar("apiToken", res.getBody().token);
+  }
+}
+
 tests {
-  test("501 until implemented (SPEC §1.4)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("returns a new value for the same token", function () {
+    const body = res.getBody();
+    expect(body.id).to.equal(bru.getVar("apiTokenId"));
+    expect(body.token).to.match(/^mcp_[A-Za-z0-9_-]{43}$/);
   });
 }
 
 docs {
   POST /me/api-tokens/:apiTokenId/rotate — SPEC §1.4
 
-  New value, old one stops working at once. 200 { id, token }.
+  New value, shown once; the old one stops working at once. 200 { id, token }.
+  Name, scopes and expiry stay. The post-response script saves the new value as `apiToken`.
+  Unknown, someone else's, revoked or expired token → 404. Malformed id → 400.
 }

@@ -1,19 +1,29 @@
 import { hash as argon2Hash, verify as argon2Verify } from '@node-rs/argon2';
-import { SignJWT } from 'jose';
+import { jwtVerify, SignJWT } from 'jose';
 import { MongoServerError, ObjectId, type Db } from 'mongodb';
 import type { FastifyBaseLogger } from 'fastify';
 import type { AppConfig } from '../config.js';
 import { AppError } from '../lib/errors.js';
 import { consumeInvite, releaseInvite } from '../repositories/invites.js';
 import {
+  isFamilyActive,
   isSessionRevoked,
   issueRefreshToken,
   revokeAllSessions,
   revokeFamily,
   revokeFamilyOfToken,
+  revokeOtherSessions,
   rotateRefreshToken,
 } from '../repositories/sessions.js';
-import { findUserForLogin, insertUser, isUserActive, type UserView } from '../repositories/users.js';
+import {
+  findActiveUser,
+  findPasswordHash,
+  findUserForLogin,
+  insertUser,
+  isUserActive,
+  setPasswordHash,
+  type UserView,
+} from '../repositories/users.js';
 
 /**
  * Registration, login and session tokens — SPEC §1.2, §1.3.
@@ -31,12 +41,36 @@ export interface SessionTokens {
   expiresIn: number;
 }
 
+/** Who a valid access token belongs to, and which login (token family) it came from. */
+export interface SessionPrincipal {
+  user: { id: ObjectId; username: string; createdAt: Date };
+  familyId: ObjectId;
+}
+
 export interface AuthService {
   register(input: { inviteCode: string; username: string; password: string }): Promise<UserView>;
   login(input: { username: string; password: string }): Promise<SessionTokens>;
   refresh(refreshToken: string): Promise<SessionTokens>;
   logout(refreshToken: string): Promise<void>;
+  /**
+   * Checks a session access token (SPEC §1.3): a valid signature, issuer, audience and expiry, a user
+   * who still exists and is enabled, and a session family that has not been revoked. Returns null
+   * for anything else, without saying which check failed.
+   */
+  verifyAccessToken(token: string): Promise<SessionPrincipal | null>;
+  /**
+   * Changes the password of a logged-in user and revokes all their other sessions; the family the
+   * caller logged in with stays valid. Wrong current password → 401 invalid_credentials.
+   */
+  changePassword(input: {
+    userId: ObjectId;
+    familyId: ObjectId;
+    currentPassword: string;
+    newPassword: string;
+  }): Promise<void>;
 }
+
+const OBJECT_ID = /^[0-9a-f]{24}$/;
 
 const invalidCredentials = () => new AppError(401, 'invalid_credentials', 'Invalid username or password');
 const invalidRefresh = () => new AppError(401, 'invalid_refresh_token', 'Refresh token is invalid or expired');
@@ -137,6 +171,42 @@ export function createAuthService(db: Db, config: AppConfig, log: FastifyBaseLog
 
     async logout(refreshToken) {
       await revokeFamilyOfToken(db, refreshToken);
+    },
+
+    async verifyAccessToken(token) {
+      let sub: unknown;
+      let sid: unknown;
+      try {
+        const { payload } = await jwtVerify(token, key, {
+          algorithms: ['HS256'],
+          issuer: ACCESS_TOKEN_ISSUER,
+          audience: ACCESS_TOKEN_AUDIENCE,
+        });
+        ({ sub, sid } = payload);
+      } catch {
+        return null;
+      }
+      if (typeof sub !== 'string' || typeof sid !== 'string' || !OBJECT_ID.test(sub) || !OBJECT_ID.test(sid)) {
+        return null;
+      }
+      const userId = new ObjectId(sub);
+      const familyId = new ObjectId(sid);
+      // Both checked on every request: an access token outlives a disabled user or a logout otherwise.
+      const [user, familyActive] = await Promise.all([findActiveUser(db, userId), isFamilyActive(db, familyId, userId)]);
+      if (!user || !familyActive) return null;
+      return { user: { id: user._id, username: user.username, createdAt: user.createdAt }, familyId };
+    },
+
+    async changePassword({ userId, familyId, currentPassword, newPassword }) {
+      const currentHash = await findPasswordHash(db, userId);
+      // Verified against the dummy hash when the user vanished, so the timing stays the same.
+      const ok = await argon2Verify(currentHash ?? (await dummyHash), currentPassword);
+      if (!currentHash || !ok) throw new AppError(401, 'invalid_credentials', 'Current password is incorrect');
+
+      await setPasswordHash(db, userId, await argon2Hash(newPassword, hashOptions));
+      // After the new hash is stored. A refresh racing with this is caught by the guard in refresh().
+      const revoked = await revokeOtherSessions(db, userId, familyId);
+      log.info({ userId: userId.toHexString(), revoked }, 'password changed: other sessions revoked');
     },
   };
 }
