@@ -1,12 +1,15 @@
 import type { Db, MongoClient } from 'mongodb';
 import type { AppConfig } from './config.js';
 import type { Scope } from './auth/scopes.js';
+import type { AuthService } from './services/auth.js';
 
 declare module 'fastify' {
   interface FastifyInstance {
     config: AppConfig;
     /** Set by src/plugins/mongo.ts. `db` is the database named in MONGODB_URI. */
     mongo: { client: MongoClient; db: Db };
+    /** Registration, login and session tokens (src/services/auth.ts). */
+    authService: AuthService;
   }
 
   interface FastifyContextConfig {

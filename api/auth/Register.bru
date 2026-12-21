@@ -18,14 +18,33 @@ body:json {
   }
 }
 
+script:pre-request {
+  // A new random user each run, so the collection can be run again and again.
+  // Runtime variables live only in this Bruno session: nothing is written to a file.
+  const rand = () => Math.random().toString(36).slice(2, 10);
+  bru.setVar("username", "bruno-" + rand());
+  bru.setVar("password", "pw-" + rand() + rand() + rand());
+  bru.setVar("newPassword", "new-" + rand() + rand() + rand());
+}
+
 tests {
-  test("501 until implemented (SPEC §1.2)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("returns 201", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+  test("returns the new user without secrets", function () {
+    const body = res.getBody();
+    expect(body.id).to.match(/^[a-f0-9]{24}$/);
+    expect(body.username).to.equal(bru.getVar("username"));
+    expect(body).to.not.have.property("passwordHash");
   });
 }
 
 docs {
   POST /auth/register — SPEC §1.2
 
-  Create an account with an invite code. 201 { id, username, createdAt }.
+  Create an account with the invite code that Admin / Create invite saved (`inviteCode`).
+  201 { id, username, createdAt }. The invite is single-use.
+  The pre-request script makes a random `username`, `password` and `newPassword` for each run;
+  Login uses them, and Me / Change password uses `newPassword`.
+  Bad, used, revoked or expired invite → 400 invalid_invite. Username taken → 409 username_taken.
 }

@@ -12,10 +12,10 @@ export const ROUTES: Array<[method: string, url: string, spec: string, guard: Gu
   ['GET', '/admin/users', '§1.2', 'admin', false],
   ['PATCH', '/admin/users/0123456789abcdef01234567', '§1.2', 'admin', false],
   // auth — §1.2, §1.3
-  ['POST', '/auth/register', '§1.2', 'public', true],
-  ['POST', '/auth/login', '§1.3', 'public', true],
-  ['POST', '/auth/refresh', '§1.3', 'public', true],
-  ['POST', '/auth/logout', '§1.3', 'public', true],
+  ['POST', '/auth/register', '§1.2', 'public', false],
+  ['POST', '/auth/login', '§1.3', 'public', false],
+  ['POST', '/auth/refresh', '§1.3', 'public', false],
+  ['POST', '/auth/logout', '§1.3', 'public', false],
   // me — §1.3, §1.4
   ['GET', '/me', '§1.3', 'session', true],
   ['POST', '/me/password', '§1.3', 'session', true],

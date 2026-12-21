@@ -2,7 +2,9 @@
 
 MCPost is a multi-user email server (Fastify + TypeScript, ESM) that reads mail over IMAP, sends over SMTP, writes drafts and tracks conversation threads. It exposes a REST API and an MCP endpoint (`/mcp`) so an LLM can use the same features with fewer rights.
 
-**Status: step 0 of the build order done.** Every route exists but answers `501` through `notImplemented(spec)` ([src/lib/not-implemented.ts](src/lib/not-implemented.ts)). Working: the MongoDB connection, `GET /health` (with DB status), rate limiting on `/admin` and `/auth`, and the shared error format (SPEC §9). Auth guards are still pass-through placeholders. The behaviour of each route is written as a comment above its handler.
+**Status: step 2 of the build order done** (admin, auth). Unbuilt routes answer `501` through `notImplemented(spec)` ([src/lib/not-implemented.ts](src/lib/not-implemented.ts)). Working: the MongoDB connection, `GET /health`, rate limiting, the shared error format (SPEC §9), `requireAdminToken`, all `/admin` routes (invites, users), and `/auth` register/login/refresh/logout ([src/services/auth.ts](src/services/auth.ts), exposed as `app.authService`). `requireSession` and `requireApiToken` are still pass-through placeholders. The behaviour of each route is written as a comment above its handler.
+
+Build order (one step at a time, each with Vitest tests, Bruno requests switched from 501 to real statuses, and SPEC kept in step): 0 foundation → 1 admin → 2 auth (register/login/refresh/logout) → 3 `/me` + API tokens → 4 `requireApiToken` → 5 mailboxes → 6 reading mail → 7 drafts → 8 threads → 9 watcher → 10 MCP.
 
 **[SPEC.md](SPEC.md) is the source of truth.** Read the relevant section before building or changing a route. Handlers and tests cite sections as `§1.4` and so on; keep those references accurate.
 
@@ -10,7 +12,7 @@ MCPost is a multi-user email server (Fastify + TypeScript, ESM) that reads mail 
 
 ```bash
 npm install
-cp .env.example .env     # then set ADMIN_TOKEN (>= 32 chars); see the file for the rest
+cp .env.example .env     # then set ADMIN_TOKEN and JWT_SECRET (>= 32 chars each); see the file for the rest
 npm run dev              # tsx watch on src/server.ts, http://127.0.0.1:3000
 npm test                 # vitest run (app.inject + its own throwaway MongoDB; no server, never the dev DB)
 npx vitest run test/guards.test.ts   # one test file
@@ -34,6 +36,9 @@ Requires Node >= 24 (uses `process.loadEnvFile`, `--env-file-if-exists`). `/mcp`
 - [src/config.ts](src/config.ts): env is validated once with zod and mapped to an `AppConfig`.
 - `app.config` and `app.mongo` (`{ client, db }`, from [src/plugins/mongo.ts](src/plugins/mongo.ts)) are decorators; their typing is in [src/types.d.ts](src/types.d.ts). `buildApp` connects to MongoDB and rejects if it can't.
 - Errors: throw `AppError(status, code, message, details?)` from [src/lib/errors.ts](src/lib/errors.ts). The root error handler turns everything into `{ error, message, requestId, ...details }` and never leaks 5xx details.
+- Data access: collection types and indexes in [src/db/collections.ts](src/db/collections.ts) (`ensureIndexes` runs at startup); queries only in [src/repositories/](src/repositories/), which return API-ready views (ISO date strings, hex ids) and use projections so secrets (`codeHash`, `passwordHash`) are never read for responses. Routes validate with zod (`FastifyPluginAsyncZod`, params via `idParams` from [src/lib/ids.ts](src/lib/ids.ts)) and declare response schemas.
+- Services ([src/services/](src/services/)) hold the logic and the security decisions; routes only validate and call them. No transactions (standalone mongod): multi-step writes are ordered so each step is a single atomic write, with a compensating write on failure (see `register`), and races are covered by tests.
+- Secrets helpers in [src/lib/tokens.ts](src/lib/tokens.ts): `randomSecret(prefix)`, `sha256Hex`, `matchesDigest` (constant time), `bearerToken`.
 - Rate limiting: [src/plugins/rate-limit.ts](src/plugins/rate-limit.ts). A route group opts in with `rateLimitHook()`, added **before** its auth guard so failed guesses are counted.
 - Tests: [test/global-setup.ts](test/global-setup.ts) starts a throwaway mongod (the installed binary). Use `buildTestApp(overrides)` / `closeTestApp(app)` from [test/helpers.ts](test/helpers.ts); each app gets its own database.
 
@@ -53,7 +58,8 @@ These are the design's core. Don't weaken them, and add a test when you touch on
 - ESM with `module: nodenext`: **relative imports end in `.js`** (`'../../lib/not-implemented.js'`), even though the files are `.ts`.
 - TypeScript is very strict: `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `verbatimModuleSyntax` (use `import type` for types).
 - Validate every request body with a zod schema (zod 4: `z.stringbool`, `z.prettifyError`).
-- Keep these in step when adding or changing a route: the handler in `src/routes/`, the `ROUTES` table in [test/fixtures.ts](test/fixtures.ts) (method, URL, SPEC section, expected guard), and the matching `.bru` request in [api/](api/).
+- Keep these in step when adding or changing a route: the handler in `src/routes/`, the `ROUTES` table in [test/fixtures.ts](test/fixtures.ts) (method, URL, SPEC section, expected guard, still a stub?), and the matching `.bru` request in [api/](api/).
+- Fastify passes `null` (not `undefined`) as the body of a request without one: optional bodies use `.nullish()`.
 - Each route comment documents its request and response shape. Update it when the behaviour changes.
 
 ## Gotchas
@@ -62,7 +68,9 @@ These are the design's core. Don't weaken them, and add a test when you touch on
 - Bruno secret variables never live in the collection. [scripts/bru.mjs](scripts/bru.mjs) fills `adminToken` from `.env`; pass other secrets as `BRU_<name>=…`. Run reports go to `api/reports/` (git-ignored).
 - `.data/` (local MongoDB files) is git-ignored. Run the dev DB with `mongod --dbpath ./.data/db --bind_ip 127.0.0.1`; `npm run dev` and Bruno's Health test need it. The data layer is meant to sit behind repository interfaces (SPEC §10).
 - Never log or return `MONGODB_URI` (Atlas URIs hold credentials); use `describeMongoUri()` from [src/lib/mongo-uri.ts](src/lib/mongo-uri.ts).
-- Mail itself isn't implemented yet. The planned libraries are imapflow, nodemailer, mailparser, `@modelcontextprotocol/sdk`, the mongodb driver, argon2 and jose (SPEC §11).
+- Mail itself isn't implemented yet. The planned libraries are imapflow, nodemailer, mailparser and `@modelcontextprotocol/sdk` (SPEC §11). Passwords use `@node-rs/argon2` (not `argon2`: npm here blocks install scripts, which that package needs).
+- Tests use argon2 cost 8 KiB / 1 pass (`testConfig`), so hashing stays fast; production uses the config defaults.
+- Bruno runs depend on order: Admin / Create invite saves `inviteCode` for Auth / Register (a second invite is the one revoked); Register makes a random username/password each run; Login and Refresh save `accessToken` / `refreshToken`. All as runtime variables, never in files.
 
 ## graphify
 

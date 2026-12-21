@@ -2,13 +2,13 @@
 
 A multi-user email server built with Fastify. It reads mail over IMAP, writes drafts, and tracks conversation threads. It has a REST API and an MCP endpoint for LLMs. The full design is in [SPEC.md](SPEC.md).
 
-**Status: step 0 of the build order.** Every route exists. Each one answers `501` and has its specification written as a comment above it in `src/routes/`. Working so far: the database connection, `GET /health`, rate limiting on `/admin` and `/auth`, and the shared error format (SPEC §9).
+**Status: step 2 of the build order.** Every route exists; the ones not built yet answer `501` and have their specification written as a comment above them in `src/routes/`. Working so far: the database connection, `GET /health`, rate limiting, the shared error format (SPEC §9), the admin token check, the admin routes for invites and users (SPEC §1.2), and registration, login, refresh and logout (SPEC §1.2, §1.3).
 
 ## Setup
 
 ```bash
 npm install
-cp .env.example .env   # then fill in ADMIN_TOKEN etc. (openssl rand -base64 48)
+cp .env.example .env   # then fill in ADMIN_TOKEN and JWT_SECRET (openssl rand -base64 48)
 ```
 
 ## Scripts
@@ -29,6 +29,9 @@ src/
   server.ts         entry point
   config.ts         environment validation (zod)
   plugins/          MongoDB connection, rate limiting
+  db/collections.ts collection document types and indexes (SPEC §10)
+  repositories/     all database access (invites, users, sessions, …)
+  services/         business logic (auth.ts: register, login, refresh, logout)
   lib/errors.ts     shared error format (SPEC §9.1)
   auth/guards.ts    one auth guard per tier (placeholders for now)
   auth/scopes.ts    API token scopes and the LLM preset

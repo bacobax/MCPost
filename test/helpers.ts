@@ -26,8 +26,14 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     mongodbTimeoutMs: 2000,
     // High limits so table-driven suites never hit them; rate-limit tests override these.
     rateLimit: { authMax: 1000, adminMax: 1000, window: '1 minute' },
+    auth: {
+      jwtSecret: 'test-jwt-secret-0123456789abcdef0123456789',
+      accessTokenTtlSeconds: 900,
+      refreshTokenTtlDays: 30,
+      // Cheapest settings the library allows, so tests that hash passwords stay fast.
+      argon2: { memoryCost: 8, timeCost: 1 },
+    },
     credentialsKey: undefined,
-    jwtSecret: undefined,
     ...overrides,
   };
 }

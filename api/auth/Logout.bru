@@ -17,13 +17,14 @@ body:json {
 }
 
 tests {
-  test("501 until implemented (SPEC §1.3)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("returns 204", function () {
+    expect(res.getStatus()).to.equal(204);
   });
 }
 
 docs {
   POST /auth/logout — SPEC §1.3
 
-  Revoke this session (token family). 204.
+  Ends the session of `refreshToken` (its whole token family). 204, also for an unknown token.
+  After this, Refresh with the same token → 401. Log in again for a new session.
 }

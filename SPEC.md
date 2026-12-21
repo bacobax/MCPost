@@ -34,9 +34,21 @@ There are four kinds of credential. Each is accepted only where this table says.
 
 New users never see the admin token.
 
+Rules:
+- **Username:** trimmed and lowercased, then 3–32 characters from `a-z 0-9 . _ -`. Unique, so `Alice` and `alice` are the same user. Login applies the same trimming and lowercasing.
+- **Password:** 12–256 characters, stored as an **argon2id** hash (19 MiB, 2 passes by default).
+- **Order:** the invite is checked and used up first, in one atomic write, then the user is created. So someone without a valid invite can't find out which usernames exist, and two registrations racing on one invite can't both succeed. If the username is taken, the invite is given back and stays usable.
+- **Errors:** bad, used, revoked or expired invite → `400 invalid_invite`; username taken → `409 username_taken`.
+
 ### 1.3 Session tokens (internal)
 - `POST /auth/login` returns a **short-lived access token** (JWT, 15 min) and a **refresh token** (opaque, 30 days).
-- `POST /auth/refresh` **rotates** the refresh token: the old one stops working. If an old refresh token is used again, every session of that user is revoked, because the token has been stolen.
+  - **Access token:** HS256, signed with `JWT_SECRET`. Claims: `sub` (user id), `sid` (the session family), `iss: "mcpost"`, `aud: "mcpost:session"`, `iat`, `exp`.
+  - **Refresh token:** `rt_…`, stored only as a SHA-256 hash. Each login starts a new **token family**.
+  - **Errors:** unknown user or wrong password → `401 invalid_credentials`, with the same message and timing either way. A disabled user with the right password → `403 account_disabled`.
+- `POST /auth/refresh` **rotates** the refresh token: the old one stops working, and the new one joins the same family. If an old refresh token is used again, every session of that user is revoked, because the token has been stolen.
+  - Two refreshes sent at the same moment with one token count as reuse too: at most one gets tokens, and those are revoked straight away.
+  - Unknown, expired or revoked tokens, and tokens of a disabled user, → `401 invalid_refresh_token`.
+- `POST /auth/logout` revokes the refresh token's whole family and answers 204, even for an unknown token. The access token stays valid until it expires (at most 15 min); from step 3, `/me` also rejects access tokens whose family was revoked.
 - Session tokens are only for account management (`/me/*`): changing the password and managing API tokens. **They can't call mail routes or `/mcp`.**
 
 ### 1.4 User API tokens
@@ -81,6 +93,11 @@ Every mailbox, draft and thread has a `userId`. Every query is filtered by the c
 | `DELETE /me/api-tokens/:id` | Session | Revoke a token |
 
 The request and response shapes are documented above each handler in `src/routes/`.
+
+Conventions for all routes:
+- Resource ids are 24-character hex strings (MongoDB ObjectIds). A malformed id gives `400 validation_failed`; an unknown one gives `404 not_found`.
+- List endpoints return `{ "items": [...] }`.
+- Dates are ISO 8601 strings in UTC.
 
 ---
 
@@ -258,8 +275,8 @@ The server refuses to start if the database can't be reached within `MONGODB_TIM
 | Collection | Key fields |
 |---|---|
 | `users` | `_id, username (unique), passwordHash, disabled, createdAt` |
-| `invites` | `_id, codeHash, expiresAt, usedAt, usedBy` |
-| `sessions` | `_id, userId, refreshHash, familyId, expiresAt, revokedAt` |
+| `invites` | `_id, codeHash (unique), createdAt, expiresAt, usedAt, usedBy, revokedAt`. No TTL: expired and used invites are kept as history; status (`revoked` > `used` > `expired` > `open`) is worked out when reading. |
+| `sessions` | One document per refresh token: `_id, userId, familyId, refreshHash (unique), createdAt, expiresAt (TTL), rotatedAt, revokedAt`. Expired ones are deleted by MongoDB. |
 | `apiTokens` | `_id, userId, name, tokenHash, scopes[], expiresAt, lastUsedAt, revokedAt` |
 | `mailboxes` | `_id, userId, provider, address, credEnc, label, createdAt` |
 | `drafts` | `_id, userId, mailboxId, to, cc, bcc, subject, text, inReplyTo, references, providerUid?, status (draft/sent), updatedAt` |
@@ -280,7 +297,7 @@ The data layer sits behind repository interfaces, so another database could repl
 - **imapflow** (IMAP, IDLE, APPEND), **nodemailer** (SMTP, building messages), **mailparser**
 - **@modelcontextprotocol/sdk** (MCP server, Streamable HTTP)
 - **mongodb** driver
-- **argon2**, **jose** (JWT)
+- **@node-rs/argon2** (argon2id, prebuilt, no install script), **jose** (JWT)
 - Tests: **vitest**
 
 ---

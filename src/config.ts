@@ -35,10 +35,18 @@ const envSchema = z.object({
   RATE_LIMIT_ADMIN_MAX: z.coerce.number().int().min(1).default(30),
   RATE_LIMIT_WINDOW: z.string().min(1).default('1 minute'),
 
+  /** Signs session access tokens (HS256, SPEC §1.3). */
+  JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
+  /** Access token lifetime in seconds (SPEC §1.3: 15 minutes). */
+  ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(86_400).default(900),
+  /** Refresh token lifetime in days (SPEC §1.3: 30 days). */
+  REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  /** argon2id cost. Defaults follow OWASP's recommendation (19 MiB, 2 passes, 1 lane). */
+  ARGON2_MEMORY_KIB: z.coerce.number().int().min(8).default(19_456),
+  ARGON2_TIME_COST: z.coerce.number().int().min(1).default(2),
+
   /** Not used yet: AES-256-GCM key for mailbox app passwords (SPEC §3). */
   CREDENTIALS_KEY: z.string().optional(),
-  /** Not used yet: signs session access tokens (SPEC §1.3). */
-  JWT_SECRET: z.string().optional(),
 });
 
 export interface AppConfig {
@@ -56,8 +64,13 @@ export interface AppConfig {
     adminMax: number;
     window: string;
   };
+  auth: {
+    jwtSecret: string;
+    accessTokenTtlSeconds: number;
+    refreshTokenTtlDays: number;
+    argon2: { memoryCost: number; timeCost: number };
+  };
   credentialsKey: string | undefined;
-  jwtSecret: string | undefined;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -82,7 +95,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       adminMax: e.RATE_LIMIT_ADMIN_MAX,
       window: e.RATE_LIMIT_WINDOW,
     },
+    auth: {
+      jwtSecret: e.JWT_SECRET,
+      accessTokenTtlSeconds: e.ACCESS_TOKEN_TTL_SECONDS,
+      refreshTokenTtlDays: e.REFRESH_TOKEN_TTL_DAYS,
+      argon2: { memoryCost: e.ARGON2_MEMORY_KIB, timeCost: e.ARGON2_TIME_COST },
+    },
     credentialsKey: e.CREDENTIALS_KEY,
-    jwtSecret: e.JWT_SECRET,
   };
 }

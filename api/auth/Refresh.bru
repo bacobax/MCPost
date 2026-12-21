@@ -16,14 +16,26 @@ body:json {
   }
 }
 
+script:post-response {
+  if (res.getStatus() === 200) {
+    bru.setVar("accessToken", res.getBody().accessToken);
+    bru.setVar("refreshToken", res.getBody().refreshToken);
+  }
+}
+
 tests {
-  test("501 until implemented (SPEC §1.3)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("returns a new refresh token", function () {
+    expect(res.getBody().refreshToken).to.match(/^rt_/);
   });
 }
 
 docs {
   POST /auth/refresh — SPEC §1.3
 
-  Rotate the refresh token; the old one stops working. Reuse → all sessions revoked.
+  Exchanges `refreshToken` for new tokens and saves them; the old refresh token stops working.
+  Sending it a second time (e.g. clicking Send twice without the script updating it) counts as
+  token theft: every session of the user is revoked and you must log in again.
 }

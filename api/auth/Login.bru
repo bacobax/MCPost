@@ -17,14 +17,30 @@ body:json {
   }
 }
 
+script:post-response {
+  // Session tokens for the Me folder and for Refresh / Logout (runtime only, never in a file).
+  if (res.getStatus() === 200) {
+    bru.setVar("accessToken", res.getBody().accessToken);
+    bru.setVar("refreshToken", res.getBody().refreshToken);
+  }
+}
+
 tests {
-  test("501 until implemented (SPEC §1.3)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("returns session tokens", function () {
+    const body = res.getBody();
+    expect(body.accessToken.split(".")).to.have.length(3);
+    expect(body.refreshToken).to.match(/^rt_/);
+    expect(body.expiresIn).to.equal(900);
   });
 }
 
 docs {
   POST /auth/login — SPEC §1.3
 
-  200 { accessToken, refreshToken, expiresIn }. Once implemented, the post-response script stores the tokens.
+  Body: { username, password } (the ones Register just used).
+  200 { accessToken, refreshToken, expiresIn }. Saves `accessToken` and `refreshToken`.
+  Wrong username or password → 401 invalid_credentials. Disabled user → 403 account_disabled.
 }

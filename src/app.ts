@@ -11,6 +11,7 @@ import { authRoutes } from './routes/auth.js';
 import { meRoutes } from './routes/me.js';
 import { mailRoutes } from './routes/mail/index.js';
 import { mcpRoutes } from './routes/mcp.js';
+import { createAuthService } from './services/auth.js';
 
 export interface BuildAppOptions {
   /** false = no logging (tests). */
@@ -55,6 +56,7 @@ export async function buildApp(config: AppConfig, opts: BuildAppOptions = {}): P
   await registerRateLimit(app);
   await app.register(mongoPlugin, { uri: config.mongodbUri, timeoutMs: config.mongodbTimeoutMs });
   await ensureIndexes(app.mongo.db);
+  app.decorate('authService', createAuthService(app.mongo.db, config, app.log));
 
   await app.register(healthRoutes);
   if (config.adminRoutesEnabled) {

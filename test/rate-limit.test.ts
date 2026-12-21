@@ -43,7 +43,7 @@ describe('rate limits', () => {
   it('/auth: limited separately from /admin', async () => {
     for (let i = 0; i < LIMIT; i++) {
       const res = await app.inject({ method: 'POST', url: '/auth/login' });
-      expect(res.statusCode).toBe(501);
+      expect(res.statusCode).not.toBe(429); // 400: no body
     }
     const res = await app.inject({ method: 'POST', url: '/auth/login' });
     expect(res.statusCode).toBe(429);
@@ -62,7 +62,7 @@ describe('rate limits', () => {
     expect((await fresh.inject({ method: 'DELETE', url: '/admin/invites/y' })).statusCode).toBe(429);
 
     for (const url of ['/auth/login', '/auth/register', '/auth/login']) {
-      expect((await fresh.inject({ method: 'POST', url })).statusCode).toBe(501);
+      expect((await fresh.inject({ method: 'POST', url })).statusCode).not.toBe(429);
     }
     expect((await fresh.inject({ method: 'POST', url: '/auth/register' })).statusCode).toBe(429);
     await closeTestApp(fresh);
