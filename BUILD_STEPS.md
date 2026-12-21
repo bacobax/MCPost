@@ -1,7 +1,7 @@
 # MCPost build steps
 
 The order is fixed in [CLAUDE.md](CLAUDE.md). [SPEC.md](SPEC.md) is the source of truth for what each step must do.
-Last updated after steps 4 and 5 (314 Vitest tests).
+Last updated after step 6 (321 Vitest tests).
 
 | Step | What | Status | Commit |
 |---|---|---|---|
@@ -11,7 +11,7 @@ Last updated after steps 4 and 5 (314 Vitest tests).
 | 3 | `/me` + API tokens, real `requireSession` | done | `b9b930d` |
 | 4 | `requireApiToken` | done | |
 | 5 | Mailboxes (Gmail, Aruba) | done | |
-| **6** | **Reading mail** | **next** | |
+| 6 | Reading mail | done | |
 | 7 | Drafts | todo | |
 | 8 | Threads | todo | |
 | 9 | Watcher | todo | |
@@ -53,18 +53,18 @@ Fastify app and `buildApp`, MongoDB connection (the server won't start if it can
 - `app.mailboxService.credentials(userId, id)` gives the plain password to the later steps.
 - Tests never contact a provider. Whether real Gmail and Aruba accept a login is checked by hand: see the README section *Trying Gmail and Aruba*.
 
-## Next: step 6, reading mail (SPEC §4)
+### Step 6: reading mail (SPEC §4)
+- `GET /messages` (all INBOXes, failures in `errors`), `GET /mailboxes/:id/messages`, `/latest`, `/:uid`. Read-only unless `markSeen=true`; text only, attachments listed; 10 MB cap.
+- `src/services/mail-reader.ts` (imapflow + mailparser, injectable as `mailReader`) and `src/services/messages.ts`.
+- Tests use a fake reader plus real parsing; the IMAP FETCH path itself is only checked by hand against a real mailbox (README, Trying Gmail and Aruba).
 
-- `GET /messages` across all mailboxes, `GET /mailboxes/:id/messages`, `/latest`, and one message in full.
-- Reading doesn't mark a message seen unless `markSeen=true`. Bodies become plain text; attachments are only listed. Library: `mailparser`.
-- Uses `app.mailboxService.credentials()` to connect with imapflow; the login test in `mail-verify.ts` shows the connection options and the error handling to reuse.
-
-## After that
-
-### Step 7: drafts (SPEC §5)
+## Next: step 7, drafts (SPEC §5)
 - Create, list, get, update, delete drafts. Optionally `APPEND` to the provider's `\Drafts` folder, found through SPECIAL-USE, and replace it on update.
 - `replyTo` sets `In-Reply-To` and `References`.
 - `POST /drafts/:id/send` (`mail:send`, REST only) sends over SMTP and saves to `\Sent` where needed.
+
+## After that
+
 
 ### Step 8: threads (SPEC §6.1 to §6.3, §6.5)
 - Track a thread from one message: backfill through `References` and `In-Reply-To`, or `X-GM-THRID` on Gmail. Match new mail by Message-ID only, never by subject.

@@ -16,13 +16,15 @@ params:query {
 }
 
 tests {
-  test("501 until implemented (SPEC §4)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("returns 200 with { items, errors }", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().items).to.be.an("array");
+    expect(res.getBody().errors).to.be.an("array");
   });
 }
 
 docs {
   GET /messages — SPEC §4
 
-  Newest first across every mailbox. 200 { items, errors }.
+  Newest first across every mailbox's INBOX. 200 { items, errors }; one failing mailbox only lands in errors. With no mailbox registered it is { items: [], errors: [] }, so the automated run never contacts a provider.
 }

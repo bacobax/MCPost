@@ -28,10 +28,10 @@ export const ROUTES: Array<[method: string, url: string, spec: string, guard: Gu
   ['POST', '/mailboxes', '§3', 'apiToken', false],
   ['DELETE', '/mailboxes/0123456789abcdef01234567', '§3', 'apiToken', false],
   // messages — §4
-  ['GET', '/messages', '§4', 'apiToken', true],
-  ['GET', '/mailboxes/mbx1/messages', '§4', 'apiToken', true],
-  ['GET', '/mailboxes/mbx1/messages/latest', '§4', 'apiToken', true],
-  ['GET', '/mailboxes/mbx1/messages/42', '§4', 'apiToken', true],
+  ['GET', '/messages', '§4', 'apiToken', false],
+  ['GET', '/mailboxes/0123456789abcdef01234567/messages', '§4', 'apiToken', false],
+  ['GET', '/mailboxes/0123456789abcdef01234567/messages/latest', '§4', 'apiToken', false],
+  ['GET', '/mailboxes/0123456789abcdef01234567/messages/42', '§4', 'apiToken', false],
   // drafts — §5
   ['POST', '/mailboxes/mbx1/drafts', '§5', 'apiToken', true],
   ['GET', '/drafts', '§5', 'apiToken', true],

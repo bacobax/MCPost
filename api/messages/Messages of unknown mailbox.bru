@@ -1,0 +1,23 @@
+meta {
+  name: Messages of unknown mailbox
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/mailboxes/000000000000000000000001/messages
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("returns 404, which is also what another user's mailbox gets", function () {
+    expect(res.getStatus()).to.equal(404);
+  });
+}
+
+docs {
+  GET /mailboxes/:id/messages — SPEC §1.5, §4
+
+  Someone else's mailbox and a missing one look the same: 404. Never contacts a provider.
+}

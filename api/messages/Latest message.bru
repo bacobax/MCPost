@@ -10,9 +10,19 @@ get {
   auth: inherit
 }
 
+script:pre-request {
+  // Reads a REAL mailbox: only runs after Mailboxes / Register mailbox saved a real id (README, Trying Gmail and Aruba).
+  if (!/^[a-f0-9]{24}$/.test(bru.getVar("mailboxId") || "")) {
+    bru.runner.skipRequest();
+  }
+}
+
 tests {
-  test("501 until implemented (SPEC §4)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("is a full message", function () {
+    expect(res.getBody()).to.have.property("text");
   });
 }
 
@@ -20,4 +30,6 @@ docs {
   GET /mailboxes/:mailboxId/messages/latest — SPEC §4
 
   Latest message in INBOX, in full. Empty → 404.
+
+  Manual: skipped unless a real mailbox was registered. 404 when INBOX is empty.
 }

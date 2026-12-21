@@ -166,7 +166,13 @@ Special folders such as Drafts and Sent are found through **IMAP SPECIAL-USE** (
 | `GET /mailboxes/:id/messages/:uid?folder=INBOX` | One message in full: headers, text body, attachment list |
 
 - Reading does **not** mark a message as seen, unless the request sets `markSeen=true`.
-- Bodies are parsed to plain text, with HTML converted to text. Attachments are listed by name, type and size only in v1.
+- Bodies are parsed to plain text, with HTML converted to text (cut at 200,000 characters). Attachments are listed by name, type and size only in v1. A message over 10 MB is `413 message_too_large`.
+- Scope `mail:read`. `limit` is 1 to 100 (default 20), `folder` defaults to `INBOX`, a bad value is `400`. Every message carries its `mailboxId`.
+- `GET /messages` reads each mailbox's INBOX in parallel. A mailbox that fails goes into `errors: [{ mailboxId, error }]` (an error code only) and the call still answers `200`.
+- `GET /mailboxes/:id/messages/latest` is the newest INBOX message in full; an empty INBOX is `404`. An unknown uid is `404`; another user's mailbox is `404` before any connection is made.
+- The stored login is used for each request. The provider refusing it is `422 mailbox_login_failed` (register the mailbox again), an unreachable server `502 mail_server_unreachable`, a missing folder `404 folder_not_found`. The provider's own wording is never passed on.
+- Reading is read-only on the server: a read-only IMAP lock, and `BODY.PEEK`. Only `markSeen=true` opens it read-write and adds `\Seen`.
+- Message text is untrusted input (§8.1): API clients and MCP tools must treat it as data.
 
 ---
 

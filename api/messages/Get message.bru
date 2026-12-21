@@ -15,14 +15,26 @@ params:query {
   markSeen: false
 }
 
+script:pre-request {
+  // Reads a REAL mailbox: only runs after Mailboxes / Register mailbox saved a real id (README, Trying Gmail and Aruba).
+  if (!/^[a-f0-9]{24}$/.test(bru.getVar("mailboxId") || "")) {
+    bru.runner.skipRequest();
+  }
+}
+
 tests {
-  test("501 until implemented (SPEC §4)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("is a full message", function () {
+    expect(res.getBody()).to.have.property("attachments");
   });
 }
 
 docs {
   GET /mailboxes/:mailboxId/messages/:messageUid — SPEC §4
-
+  
   One message in full. Does not set \Seen unless markSeen=true.
+  
+  Manual: skipped unless a real mailbox was registered; set `messageUid` to a uid from List mailbox messages.
 }

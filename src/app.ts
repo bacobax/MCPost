@@ -14,12 +14,16 @@ import { mcpRoutes } from './routes/mcp.js';
 import { createAuthService } from './services/auth.js';
 import { createMailboxService } from './services/mailboxes.js';
 import { verifyMailLogin, type MailVerifier } from './services/mail-verify.js';
+import { imapMailReader, type MailReader } from './services/mail-reader.js';
+import { createMessageService } from './services/messages.js';
 
 export interface BuildAppOptions {
   /** false = no logging (tests). */
   logger?: boolean;
   /** Tests the IMAP and SMTP login when a mailbox is registered. Tests pass a fake, so no socket is opened. */
   mailVerifier?: MailVerifier;
+  /** Reads mail over IMAP (SPEC §4). Tests pass a fake, so no socket is opened. */
+  mailReader?: MailReader;
 }
 
 /**
@@ -62,6 +66,7 @@ export async function buildApp(config: AppConfig, opts: BuildAppOptions = {}): P
   await ensureIndexes(app.mongo.db);
   app.decorate('authService', createAuthService(app.mongo.db, config, app.log));
   app.decorate('mailboxService', createMailboxService(app.mongo.db, config, opts.mailVerifier ?? verifyMailLogin, app.log));
+  app.decorate('messageService', createMessageService(app.mailboxService, opts.mailReader ?? imapMailReader));
 
   // Filled in by the auth guard of each route group; null until then. Declared once, at the root,
   // so every plugin shares the same request shape.
