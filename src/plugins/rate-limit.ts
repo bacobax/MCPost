@@ -1,0 +1,34 @@
+import type { FastifyInstance, onRequestAsyncHookHandler } from 'fastify';
+import rateLimit from '@fastify/rate-limit';
+import { AppError } from '../lib/errors.js';
+
+/**
+ * Rate limiting — SPEC §9. Registered on the root with `global: false`: nothing is limited
+ * unless a route group opts in with `rateLimitHook()`.
+ *
+ * Limits count per client IP (behind a proxy, set TRUST_PROXY=true so the real IP is used).
+ * The in-memory store is fine for one server process; several processes would need Redis.
+ */
+export async function registerRateLimit(app: FastifyInstance): Promise<void> {
+  await app.register(rateLimit, {
+    global: false,
+    // The returned error is thrown into the root error handler, so 429s use the shared error format.
+    errorResponseBuilder: (_request, context) =>
+      new AppError(429, 'rate_limited', `Too many requests, retry in ${context.after}`, {
+        retryAfter: context.after,
+      }),
+  });
+}
+
+/**
+ * An onRequest hook that enforces a limit for one route group.
+ * Add it BEFORE the group's auth guard, so failed credential guesses are counted too.
+ */
+export function rateLimitHook(
+  app: FastifyInstance,
+  groupId: string,
+  max: number,
+  timeWindow: string,
+): onRequestAsyncHookHandler {
+  return app.rateLimit({ groupId, max, timeWindow }) as unknown as onRequestAsyncHookHandler;
+}

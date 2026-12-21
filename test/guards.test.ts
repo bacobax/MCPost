@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import { buildApp } from '../src/app.js';
-import { ROUTES, testConfig } from './fixtures.js';
+import { ROUTES } from './fixtures.js';
+import { buildTestApp, closeTestApp } from './helpers.js';
 
 /*
  * Tier boundaries (SPEC §1): each route group must run exactly the right auth guard.
@@ -24,10 +24,10 @@ describe('auth guard wiring', () => {
   let app: FastifyInstance;
 
   beforeAll(async () => {
-    app = await buildApp(testConfig, { logger: false });
+    app = await buildTestApp();
     await app.ready();
   });
-  afterAll(() => app.close());
+  afterAll(() => closeTestApp(app));
 
   it.each(ROUTES)('%s %s (%s) → guard: %s', async (method, url, _spec, guard) => {
     const res = await app.inject({ method: method as 'GET', url });

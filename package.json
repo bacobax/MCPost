@@ -17,12 +17,17 @@
     "api:test": "node scripts/bru.mjs"
   },
   "dependencies": {
+    "@fastify/rate-limit": "^11.3.1",
     "fastify": "^5.12.10",
+    "fastify-plugin": "^6.0.1",
+    "fastify-type-provider-zod": "^7.0.0",
+    "mongodb": "^7.10.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
     "@usebruno/cli": "^4.4.0",
+    "mongodb-memory-server-core": "^12.1.0",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"

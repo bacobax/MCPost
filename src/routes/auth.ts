@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { notImplemented } from '../lib/not-implemented.js';
+import { rateLimitHook } from '../plugins/rate-limit.js';
 
 /**
  * Auth routes — prefix /auth — SPEC §1.2, §1.3.
@@ -8,6 +9,9 @@ import { notImplemented } from '../lib/not-implemented.js';
  * Errors never reveal whether a username exists: bad username and bad password both → 401.
  */
 export const authRoutes: FastifyPluginAsync = async (app) => {
+  const { authMax, window } = app.config.rateLimit;
+  app.addHook('onRequest', rateLimitHook(app, 'auth', authMax, window));
+
   /**
    * POST /auth/register — create an account with an invite code.  §1.2
    * Body: { inviteCode, username, password }

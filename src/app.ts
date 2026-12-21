@@ -1,5 +1,9 @@
 import Fastify, { type FastifyInstance } from 'fastify';
+import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import type { AppConfig } from './config.js';
+import { registerErrorHandling } from './lib/errors.js';
+import { mongoPlugin } from './plugins/mongo.js';
+import { registerRateLimit } from './plugins/rate-limit.js';
 import { healthRoutes } from './routes/health.js';
 import { adminRoutes } from './routes/admin.js';
 import { authRoutes } from './routes/auth.js';
@@ -14,17 +18,19 @@ export interface BuildAppOptions {
 
 /**
  * Builds the Fastify app without listening, so tests can use `app.inject()`.
+ * Connects to MongoDB while building: rejects if the database can't be reached.
  *
  * Each credential tier is its own encapsulated plugin with its own auth guard (SPEC §1):
  *   /health            public
- *   /admin/*           admin token only
- *   /auth/*            public (rate-limited)
+ *   /admin/*           admin token only            (rate-limited)
+ *   /auth/*            public                      (rate-limited)
  *   /me/*              session token only
  *   mail routes        API token + per-route scope
  *   /mcp               API token only
  */
 export async function buildApp(config: AppConfig, opts: BuildAppOptions = {}): Promise<FastifyInstance> {
   const app = Fastify({
+    trustProxy: config.trustProxy,
     logger:
       opts.logger === false
         ? false
@@ -39,6 +45,14 @@ export async function buildApp(config: AppConfig, opts: BuildAppOptions = {}): P
   });
 
   app.decorate('config', config);
+
+  // Shared error format (SPEC §9.1) and zod request validation / response serialization.
+  registerErrorHandling(app);
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
+
+  await registerRateLimit(app);
+  await app.register(mongoPlugin, { uri: config.mongodbUri, timeoutMs: config.mongodbTimeoutMs });
 
   await app.register(healthRoutes);
   if (config.adminRoutesEnabled) {

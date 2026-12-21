@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { requireAdminToken } from '../auth/guards.js';
 import { notImplemented } from '../lib/not-implemented.js';
+import { rateLimitHook } from '../plugins/rate-limit.js';
 
 /**
  * Admin routes — prefix /admin — SPEC §1.1, §1.2.
@@ -11,6 +12,9 @@ import { notImplemented } from '../lib/not-implemented.js';
  *  - Rate-limited (SPEC §9).
  */
 export const adminRoutes: FastifyPluginAsync = async (app) => {
+  // Order matters: the rate limit runs first, so wrong-token guesses are counted and throttled.
+  const { adminMax, window } = app.config.rateLimit;
+  app.addHook('onRequest', rateLimitHook(app, 'admin', adminMax, window));
   app.addHook('onRequest', requireAdminToken);
 
   /**

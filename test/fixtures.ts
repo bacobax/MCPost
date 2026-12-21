@@ -1,17 +1,3 @@
-import type { AppConfig } from '../src/config.js';
-
-export const testConfig: AppConfig = {
-  env: 'test',
-  host: '127.0.0.1',
-  port: 0,
-  logLevel: 'silent',
-  adminToken: 'test-admin-token-0123456789abcdef0123456789',
-  adminRoutesEnabled: true,
-  mongodbUri: 'mongodb://127.0.0.1:27017/mcpost-test',
-  credentialsKey: undefined,
-  jwtSecret: undefined,
-};
-
 export type Guard = 'admin' | 'session' | 'apiToken' | 'public';
 
 /**

@@ -11,3 +11,9 @@ api/.env
 
 # Bruno run reports
 api/reports/
+
+# graphify knowledge graph (rebuild with: graphify update .)
+graphify-out/
+
+# Personal Claude Code settings
+.claude/settings.local.json

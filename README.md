@@ -2,7 +2,7 @@
 
 A multi-user email server built with Fastify. It reads mail over IMAP, writes drafts, and tracks conversation threads. It has a REST API and an MCP endpoint for LLMs. The full design is in [SPEC.md](SPEC.md).
 
-**Status: scaffold.** Every route exists. Each one answers `501` and has its specification written as a comment above it in `src/routes/`. `GET /health` is the only route that works.
+**Status: step 0 of the build order.** Every route exists. Each one answers `501` and has its specification written as a comment above it in `src/routes/`. Working so far: the database connection, `GET /health`, rate limiting on `/admin` and `/auth`, and the shared error format (SPEC §9).
 
 ## Setup
 
@@ -16,7 +16,7 @@ cp .env.example .env   # then fill in ADMIN_TOKEN etc. (openssl rand -base64 48)
 | Command | What it does |
 |---|---|
 | `npm run dev` | Start the server with reload on change (http://127.0.0.1:3000) |
-| `npm test` | Run the automated tests (Vitest + `app.inject`, no server or database needed) |
+| `npm test` | Run the automated tests (Vitest + `app.inject`, with their own throwaway database) |
 | `npm run typecheck` | Check types |
 | `npm run build` / `npm start` | Compile to `dist/` and run it |
 | `npm run api:test` | Run the Bruno collection against the running server |
@@ -28,6 +28,8 @@ src/
   app.ts            builds the app; one plugin per credential tier
   server.ts         entry point
   config.ts         environment validation (zod)
+  plugins/          MongoDB connection, rate limiting
+  lib/errors.ts     shared error format (SPEC §9.1)
   auth/guards.ts    one auth guard per tier (placeholders for now)
   auth/scopes.ts    API token scopes and the LLM preset
   routes/           admin, auth, me, mail/{mailboxes,messages,drafts,threads}, mcp
@@ -50,8 +52,10 @@ npx @modelcontextprotocol/inspector
 
 ## Database
 
-There's no database connection yet. In development MongoDB will run locally:
+MongoDB. The server connects at startup and refuses to start if the database can't be reached. In development, run it locally (data in `.data/db/`, git-ignored):
 
 ```bash
 mongod --dbpath ./.data/db --bind_ip 127.0.0.1
 ```
+
+`npm test` doesn't need it: the tests start their own throwaway MongoDB, using the installed `mongod`, and never touch the dev database.

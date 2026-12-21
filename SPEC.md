@@ -224,10 +224,32 @@ Anyone in the world can write the emails an LLM reads, so they may contain promp
 ## 9. Security checklist
 
 - Passwords: **argon2id**. API and refresh tokens: stored as SHA-256 hashes. App passwords: AES-256-GCM.
-- Rate limiting (`@fastify/rate-limit`) on `/auth/*` and `/admin/*`.
-- Logs hide `Authorization` headers, passwords, app passwords and tokens.
+- Rate limiting (`@fastify/rate-limit`) on `/auth/*` (10/min per IP by default) and `/admin/*` (30/min). The limit is checked **before** the admin token, so wrong guesses count too. Behind a proxy, `TRUST_PROXY=true` makes it use the real client IP. The store is in memory, which is fine for one server process.
+- Logs hide `Authorization` headers, passwords, app passwords and tokens. The MongoDB URI is never logged or returned (Atlas URIs contain credentials); errors name only its host and database.
 - Every request body is checked against a **zod** schema.
 - HTTPS is required in production, through the host or a reverse proxy.
+
+### 9.1 Error format
+
+Every error response has the same shape:
+
+```json
+{ "error": "validation_failed", "message": "Request does not match the schema", "requestId": "req-1a", "issues": [ … ] }
+```
+
+- `error`: a stable code to switch on: `bad_request`, `validation_failed`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `rate_limited`, `not_implemented`, `internal_error`, …
+- `message`: text for people.
+- `requestId`: matches the server log line for that request.
+- Any extra fields are details for that error (e.g. `issues` for validation, `retryAfter` for rate limits).
+- A 5xx never includes internal details; those go only to the log.
+
+### 9.2 Health check
+
+`GET /health` (public) pings the database:
+- `200 { "status": "ok", "db": "up" }`
+- `503 { "status": "degraded", "db": "down" }`, so a host's health check can tell the server can't do real work.
+
+The server refuses to start if the database can't be reached within `MONGODB_TIMEOUT_MS`.
 
 ---
 
