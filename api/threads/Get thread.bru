@@ -1,0 +1,23 @@
+meta {
+  name: Get thread
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/threads/{{threadId}}
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("501 until implemented (SPEC §6.5)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  GET /threads/:threadId — SPEC §6.5
+
+  Full conversation, oldest first.
+}

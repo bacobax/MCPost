@@ -1,0 +1,23 @@
+meta {
+  name: Revoke API token
+  type: http
+  seq: 6
+}
+
+delete {
+  url: {{baseUrl}}/me/api-tokens/{{apiTokenId}}
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("501 until implemented (SPEC §1.4)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  DELETE /me/api-tokens/:apiTokenId — SPEC §1.4
+
+  204. Someone else's token → 404.
+}

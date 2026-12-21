@@ -1,0 +1,29 @@
+meta {
+  name: List mailbox messages
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/mailboxes/{{mailboxId}}/messages?limit=20&unread=false&folder=INBOX
+  body: none
+  auth: inherit
+}
+
+params:query {
+  limit: 20
+  unread: false
+  folder: INBOX
+}
+
+tests {
+  test("501 until implemented (SPEC §4)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  GET /mailboxes/:mailboxId/messages — SPEC §4
+
+  One mailbox. 200 { items }.
+}

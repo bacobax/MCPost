@@ -1,0 +1,23 @@
+meta {
+  name: Revoke invite
+  type: http
+  seq: 3
+}
+
+delete {
+  url: {{baseUrl}}/admin/invites/{{inviteId}}
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("501 until implemented (SPEC §1.2)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  DELETE /admin/invites/:inviteId — SPEC §1.2
+
+  Revoke an unused invite. 204; already used → 409.
+}

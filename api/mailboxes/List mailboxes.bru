@@ -1,0 +1,23 @@
+meta {
+  name: List mailboxes
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/mailboxes
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("501 until implemented (SPEC §3)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  GET /mailboxes — SPEC §3
+
+  Scope mail:read. Never returns credentials.
+}

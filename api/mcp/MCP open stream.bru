@@ -1,0 +1,23 @@
+meta {
+  name: MCP open stream
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/mcp
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("501 until implemented (SPEC §8)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  GET /mcp — SPEC §8
+
+  Optional SSE stream for server → client messages.
+}

@@ -1,0 +1,29 @@
+meta {
+  name: Update draft
+  type: http
+  seq: 4
+}
+
+patch {
+  url: {{baseUrl}}/drafts/{{draftId}}
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "subject": "Hello (edited)"
+  }
+}
+
+tests {
+  test("501 until implemented (SPEC §5)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  PATCH /drafts/:draftId — SPEC §5
+
+  Replaces the provider copy if saved there. Sent → 409.
+}

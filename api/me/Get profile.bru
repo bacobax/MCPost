@@ -1,0 +1,23 @@
+meta {
+  name: Get profile
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/me
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("501 until implemented (SPEC §1.3)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  GET /me — SPEC §1.3
+
+  200 { id, username, createdAt }.
+}

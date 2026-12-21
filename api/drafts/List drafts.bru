@@ -1,0 +1,23 @@
+meta {
+  name: List drafts
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/drafts
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("501 until implemented (SPEC §5)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  GET /drafts — SPEC §5
+
+  200 { items }.
+}

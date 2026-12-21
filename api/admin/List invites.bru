@@ -1,0 +1,23 @@
+meta {
+  name: List invites
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/admin/invites
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("501 until implemented (SPEC §1.2)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  GET /admin/invites — SPEC §1.2
+
+  List invites (never the codes).
+}

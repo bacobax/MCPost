@@ -1,0 +1,28 @@
+meta {
+  name: Get message
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/mailboxes/{{mailboxId}}/messages/{{messageUid}}?folder=INBOX&markSeen=false
+  body: none
+  auth: inherit
+}
+
+params:query {
+  folder: INBOX
+  markSeen: false
+}
+
+tests {
+  test("501 until implemented (SPEC §4)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  GET /mailboxes/:mailboxId/messages/:messageUid — SPEC §4
+
+  One message in full. Does not set \Seen unless markSeen=true.
+}

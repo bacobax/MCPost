@@ -1,0 +1,30 @@
+meta {
+  name: Create API token
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/me/api-tokens
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "name": "bruno-dev",
+    "preset": "llm"
+  }
+}
+
+tests {
+  test("501 until implemented (SPEC §1.4)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  POST /me/api-tokens — SPEC §1.4
+
+  Exactly one of scopes / preset. 201 { id, name, scopes, expiresAt, token } — token shown once. Once implemented, the post-response script stores it as apiToken.
+}

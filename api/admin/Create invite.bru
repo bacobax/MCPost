@@ -1,0 +1,29 @@
+meta {
+  name: Create invite
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/admin/invites
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "expiresInHours": 48
+  }
+}
+
+tests {
+  test("501 until implemented (SPEC §1.2)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  POST /admin/invites — SPEC §1.2
+
+  Create a single-use invite code. 201 { id, code, expiresAt } — code shown once.
+}

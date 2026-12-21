@@ -1,0 +1,29 @@
+meta {
+  name: Disable or enable user
+  type: http
+  seq: 5
+}
+
+patch {
+  url: {{baseUrl}}/admin/users/{{userId}}
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "disabled": true
+  }
+}
+
+tests {
+  test("501 until implemented (SPEC §1.2)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  PATCH /admin/users/:userId — SPEC §1.2
+
+  Disabling revokes all sessions and API tokens and stops watchers.
+}

@@ -1,0 +1,30 @@
+meta {
+  name: Track thread
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/threads
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "mailboxId": "{{mailboxId}}",
+    "messageId": "<message-id@example.com>"
+  }
+}
+
+tests {
+  test("501 until implemented (SPEC §6.2)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  POST /threads — SPEC §6.2
+
+  Track the conversation a message belongs to. Backfills it and starts the watcher.
+}

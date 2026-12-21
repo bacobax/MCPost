@@ -1,0 +1,28 @@
+meta {
+  name: Latest across all mailboxes
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/messages?limit=20&unread=false
+  body: none
+  auth: inherit
+}
+
+params:query {
+  limit: 20
+  unread: false
+}
+
+tests {
+  test("501 until implemented (SPEC §4)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  GET /messages — SPEC §4
+
+  Newest first across every mailbox. 200 { items, errors }.
+}

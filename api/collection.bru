@@ -1,0 +1,21 @@
+docs {
+  # MCPost API
+
+  Requests mirror SPEC.md, one folder per credential tier. Each folder sets its own bearer
+  token and every request inherits it:
+
+  | Folder | Token variable |
+  |---|---|
+  | Admin | `adminToken` (the god token) |
+  | Auth | none |
+  | Me | `accessToken` (from Auth / Login) |
+  | Mailboxes, Messages, Drafts, Threads, MCP | `apiToken` (`mcp_…`) |
+
+  Tokens and passwords are **secret** variables: their values live only in the Bruno app on
+  your machine, never in these files. For local development set `adminToken` to the
+  `ADMIN_TOKEN` value from the project's `.env` (a throwaway dev value).
+
+  Unbuilt routes answer 501; each request's test expects 501 until its route is implemented.
+
+  Command line (from the project root): `npm run api:test`
+}

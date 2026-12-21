@@ -1,0 +1,23 @@
+meta {
+  name: Delete draft
+  type: http
+  seq: 5
+}
+
+delete {
+  url: {{baseUrl}}/drafts/{{draftId}}
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("501 until implemented (SPEC §5)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  DELETE /drafts/:draftId — SPEC §5
+
+  204. Also deletes the provider copy.
+}

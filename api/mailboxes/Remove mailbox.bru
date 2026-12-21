@@ -1,0 +1,23 @@
+meta {
+  name: Remove mailbox
+  type: http
+  seq: 3
+}
+
+delete {
+  url: {{baseUrl}}/mailboxes/{{mailboxId}}
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("501 until implemented (SPEC §3)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  DELETE /mailboxes/:mailboxId — SPEC §3
+
+  Scope mailboxes:write. Stops watcher, deletes credentials, drafts and threads. 204.
+}

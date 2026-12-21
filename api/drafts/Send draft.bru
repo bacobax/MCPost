@@ -1,0 +1,23 @@
+meta {
+  name: Send draft
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/drafts/{{draftId}}/send
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("501 until implemented (SPEC §5)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  POST /drafts/:draftId/send — SPEC §5
+
+  Scope mail:send. REST ONLY — never an MCP tool. Needs an API token that has mail:send (not the LLM preset).
+}

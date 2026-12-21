@@ -1,0 +1,23 @@
+meta {
+  name: List API tokens
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/me/api-tokens
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("501 until implemented (SPEC §1.4)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  GET /me/api-tokens — SPEC §1.4
+
+  Never returns token values.
+}

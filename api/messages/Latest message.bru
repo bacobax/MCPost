@@ -1,0 +1,23 @@
+meta {
+  name: Latest message
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/mailboxes/{{mailboxId}}/messages/latest
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("501 until implemented (SPEC §4)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  GET /mailboxes/:mailboxId/messages/latest — SPEC §4
+
+  Latest message in INBOX, in full. Empty → 404.
+}

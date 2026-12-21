@@ -1,0 +1,23 @@
+meta {
+  name: Rotate API token
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/me/api-tokens/{{apiTokenId}}/rotate
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("501 until implemented (SPEC §1.4)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  POST /me/api-tokens/:apiTokenId/rotate — SPEC §1.4
+
+  New value, old one stops working at once. 200 { id, token }.
+}

@@ -1,0 +1,287 @@
+# MCPost — Specification
+
+Status: draft v0.1 · 2026-12-21
+
+MCPost is a Fastify server that manages email for several users and several mailboxes. It reads mail over **IMAP**, sends over **SMTP**, writes drafts, and actively watches tracked conversation threads. Two interfaces expose it:
+
+- a **REST API**, for people and scripts;
+- an **MCP endpoint** (`/mcp`), so an LLM can use the same features as tools, with fewer rights.
+
+---
+
+## 1. Credentials and roles
+
+There are four kinds of credential. Each is accepted only where this table says.
+
+| Credential | Who has it | Where it is accepted | Purpose |
+|---|---|---|---|
+| **Admin token** ("god token") | The admin only | `/admin/*` only | Create invite codes, manage users |
+| **Invite code** | One new user, once | `POST /auth/register` | Single-use, expiring permission to register |
+| **Session tokens** (access + refresh) | A logged-in user | `/auth/*`, `/me/*` | Internal: account management only |
+| **User API token** | A user, or an LLM acting for that user | REST mail routes and `/mcp` | Day-to-day use of the user's own mail |
+
+### 1.1 Admin token
+- Set only through the environment (`ADMIN_TOKEN`). It is never stored in the database, returned in a response or written to a log.
+- Compared in constant time.
+- **Refused on `/mcp` and on all user routes.** Requests that present it there get `403`.
+- No admin action exists as an MCP tool. A hijacked LLM can never reach it.
+- Optional: `ADMIN_ROUTES_ENABLED=false` turns `/admin/*` off completely, and `ADMIN_BIND` serves it on a separate local-only listener.
+
+### 1.2 Registration with invite codes
+1. The admin calls `POST /admin/invites` with the admin token and gets a single-use code that expires (48 h by default).
+2. The new user calls `POST /auth/register` with `{ inviteCode, username, password }`.
+3. From then on, the user logs in with username and password.
+
+New users never see the admin token.
+
+### 1.3 Session tokens (internal)
+- `POST /auth/login` returns a **short-lived access token** (JWT, 15 min) and a **refresh token** (opaque, 30 days).
+- `POST /auth/refresh` **rotates** the refresh token: the old one stops working. If an old refresh token is used again, every session of that user is revoked, because the token has been stolen.
+- Session tokens are only for account management (`/me/*`): changing the password and managing API tokens. **They can't call mail routes or `/mcp`.**
+
+### 1.4 User API tokens
+- Created by the user from their account (`POST /me/api-tokens`), with a name, scopes and an optional expiry date.
+- Format: `mcp_<random>`. The full value is shown **once** and stored only as a SHA-256 hash.
+- A user can hold several: one for their own scripts, one per LLM client, and so on. Each can be listed, rotated (`POST /me/api-tokens/:id/rotate`) or revoked.
+- **An API token can't create, rotate or revoke API tokens.** Only a session can, so an LLM can't give itself more rights.
+
+**Scopes**
+
+| Scope | Allows |
+|---|---|
+| `mail:read` | List and read messages |
+| `drafts:write` | Create, edit and delete drafts |
+| `threads:read` | Read tracked threads |
+| `threads:write` | Track and untrack threads |
+| `mailboxes:write` | Register and remove mailboxes |
+| `mail:send` | Send a draft over SMTP (**REST only**) |
+
+The **LLM preset** gives `mail:read`, `drafts:write`, `threads:read` and `threads:write`. It leaves out `mailboxes:write` and `mail:send`.
+
+### 1.5 Ownership
+Every mailbox, draft and thread has a `userId`. Every query is filtered by the caller's `userId`. If a resource belongs to someone else, the server answers `404`, not `403`, so it doesn't reveal that the resource exists.
+
+### 1.6 Admin, auth and account endpoints
+
+| Endpoint | Credential | Purpose |
+|---|---|---|
+| `POST /admin/invites` | Admin token | Create an invite code (shown once) |
+| `GET /admin/invites` | Admin token | List invites and their status, never the codes |
+| `DELETE /admin/invites/:id` | Admin token | Revoke an unused invite |
+| `GET /admin/users` | Admin token | List users |
+| `PATCH /admin/users/:id` | Admin token | Disable or enable a user. Disabling revokes their sessions and API tokens. |
+| `POST /auth/register` | Invite code | Create an account |
+| `POST /auth/login` | Username + password | Get session tokens |
+| `POST /auth/refresh` | Refresh token | Rotate the session tokens |
+| `POST /auth/logout` | Refresh token | End the session |
+| `GET /me` | Session | Profile |
+| `POST /me/password` | Session | Change password; revokes the user's other sessions |
+| `GET`, `POST /me/api-tokens` | Session | List or create API tokens |
+| `POST /me/api-tokens/:id/rotate` | Session | Replace a token's value |
+| `DELETE /me/api-tokens/:id` | Session | Revoke a token |
+
+The request and response shapes are documented above each handler in `src/routes/`.
+
+---
+
+## 2. Mail providers
+
+Each provider is an adapter that implements one interface:
+
+```ts
+interface MailProvider {
+  id: 'gmail' | 'aruba' | 'tiscali';
+  imap: { host: string; port: number; secure: boolean };
+  smtp: { host: string; port: number; secure: boolean };
+  auth: 'app-password';
+  threadIdFor?(msg: FetchedMessage): string | undefined; // e.g. Gmail X-GM-THRID
+  watchFolders(client: ImapFlow): Promise<string[]>;      // folders the watcher follows
+}
+```
+
+| Provider | IMAP | SMTP | Notes |
+|---|---|---|---|
+| Gmail | `imap.gmail.com:993` TLS | `smtp.gmail.com:465` TLS | App password (needs 2-step verification on the account). The `X-GM-THRID` extension gives native thread IDs. |
+| Aruba | `imaps.aruba.it:993` TLS | `smtps.aruba.it:465` TLS | Mailbox password |
+| Tiscali | *planned* | *planned* | Hosts still to be checked |
+
+Special folders such as Drafts and Sent are found through **IMAP SPECIAL-USE** (`\Drafts`, `\Sent`, `\All`), never by name, because names differ (`[Gmail]/Drafts`, `Bozze`, …).
+
+---
+
+## 3. Mailboxes
+
+- `POST /mailboxes` with `{ provider, address, appPassword, label? }`. The server **tests the IMAP and SMTP logins** before saving.
+- The app password is encrypted at rest with **AES-256-GCM**. The key comes from `CREDENTIALS_KEY` in the environment. It is never returned or logged.
+- `GET /mailboxes` (scope `mail:read`) and `DELETE /mailboxes/:id` (scope `mailboxes:write`).
+
+---
+
+## 4. Reading mail
+
+| Endpoint | Description |
+|---|---|
+| `GET /messages?limit=N&unread=true` | Latest N messages, or unread only, **across all the user's mailboxes**, newest first |
+| `GET /mailboxes/:id/messages?limit=N&unread=true&folder=INBOX` | The same, for one mailbox |
+| `GET /mailboxes/:id/messages/latest` | The single latest message |
+| `GET /mailboxes/:id/messages/:uid?folder=INBOX` | One message in full: headers, text body, attachment list |
+
+- Reading does **not** mark a message as seen, unless the request sets `markSeen=true`.
+- Bodies are parsed to plain text, with HTML converted to text. Attachments are listed by name, type and size only in v1.
+
+---
+
+## 5. Drafts
+
+`POST /mailboxes/:id/drafts`:
+
+```json
+{
+  "to": ["a@x.it"], "cc": [], "bcc": [],
+  "subject": "…", "text": "…",
+  "replyTo": { "messageId": "<…>" },
+  "saveToProvider": true
+}
+```
+
+- The draft is always stored in MCPost and **returned as ready-to-copy text**: headers plus body.
+- With `saveToProvider: true`, the server also runs **IMAP `APPEND`** to the mailbox's `\Drafts` folder with the `\Draft` flag. The draft then appears in Gmail or Aruba webmail, where a person can review and send it.
+- With `replyTo`, the server sets `In-Reply-To` and `References`, so the draft joins the right conversation when it is sent.
+- `GET /drafts`, `GET /drafts/:id`, `PATCH /drafts/:id`, `DELETE /drafts/:id`. Changing a draft also replaces the copy in the provider's Drafts folder.
+- `POST /drafts/:id/send` needs the `mail:send` scope and exists **only on REST**. It sends over SMTP, then saves a copy to `\Sent` unless the provider does that itself, as Gmail does.
+
+**LLMs can only draft.** The MCP route has no send tool, whatever scopes its token has.
+
+---
+
+## 6. Thread tracking
+
+### 6.1 Concept
+A **thread** is a whole conversation. The user flags any one message: the first message or any reply. The server then tracks the conversation that message belongs to.
+
+### 6.2 Tracking a thread
+`POST /threads` with `{ mailboxId, messageId }`:
+1. Fetch the flagged message.
+2. **Backfill**: follow its `References` and `In-Reply-To` headers. Search the inbox and Sent, or on Gmail `\All`, for every related `Message-ID`. On Gmail, fetch by `X-GM-THRID` instead.
+3. Store the thread and its messages in date order.
+
+### 6.3 Matching rule
+A new message belongs to a tracked thread when:
+- its `Message-ID`, `In-Reply-To` or any `References` ID is already known in that thread; **or**
+- on Gmail, its `X-GM-THRID` equals the thread's.
+
+There is no matching by subject line, because that gives too many false matches.
+
+### 6.4 Watcher (active)
+- One long-lived **IMAP IDLE** connection for each mailbox that has at least one active thread, watching the inbox. On Gmail it watches `\All`, which includes sent mail.
+- For providers where IDLE can't cover Sent, the Sent folder is **polled** every 5 minutes, configurable.
+- IDLE is restarted at least every 29 minutes, as RFC 2177 requires. Lost connections reconnect with exponential backoff.
+- The last seen `UID` and `UIDVALIDITY` are saved for each folder, so a restart picks up where it left off without missing or repeating messages.
+- When a message matches, the server adds it to the thread, updates `lastActivityAt`, marks the thread **unread** and emits an internal `thread.message_added` event (§7).
+
+### 6.5 Endpoints
+`GET /threads?updatedSince=…`, `GET /threads/:id` (the full conversation, oldest first), `PATCH /threads/:id` (pause, resume, mark read), `DELETE /threads/:id` (untrack).
+
+---
+
+## 7. Notifications (deferred)
+
+**v1 sends no outside notifications.** The watcher is still active: it updates threads as mail arrives. People and LLMs find new activity by polling `GET /threads` or the `list_threads` tool with `updatedSince` or `unreadOnly`.
+
+So delivery can be added later without changing the watcher, v1 already:
+- emits an internal event, `thread.message_added`, with `{ threadId, mailboxId, subject, from, date, snippet }`, on an in-process event bus;
+- has no listeners for it yet.
+
+Later: a pluggable `Notifier` interface, a channel per user (webhook, email, ntfy, Telegram, …) and `GET`/`PUT /me/notifications`.
+
+---
+
+## 8. MCP endpoint
+
+- `POST /mcp` uses the **Streamable HTTP** transport from `@modelcontextprotocol/sdk`.
+- Auth: `Authorization: Bearer mcp_…`, a user API token. The admin token gets `403`.
+- Tools, each checked against the token's scopes:
+
+| Tool | Scope |
+|---|---|
+| `list_mailboxes` | `mail:read` |
+| `list_messages` (mailbox optional, `limit`, `unread`) | `mail:read` |
+| `get_message` | `mail:read` |
+| `create_draft`, `update_draft`, `list_drafts`, `delete_draft` | `drafts:write` |
+| `track_thread`, `untrack_thread` | `threads:write` |
+| `list_threads`, `get_thread` | `threads:read` |
+
+No send tool, no mailbox registration, no token or admin tools.
+
+### 8.1 Email content is untrusted
+Anyone in the world can write the emails an LLM reads, so they may contain prompt injection. To limit the damage:
+- tool results mark email content clearly as untrusted data, with a separate field and delimiters;
+- the LLM can't send, so the worst it can do is write a bad draft, which a person reviews before sending (including its recipients);
+- the LLM can't widen its own rights (§1.4).
+
+---
+
+## 9. Security checklist
+
+- Passwords: **argon2id**. API and refresh tokens: stored as SHA-256 hashes. App passwords: AES-256-GCM.
+- Rate limiting (`@fastify/rate-limit`) on `/auth/*` and `/admin/*`.
+- Logs hide `Authorization` headers, passwords, app passwords and tokens.
+- Every request body is checked against a **zod** schema.
+- HTTPS is required in production, through the host or a reverse proxy.
+
+---
+
+## 10. Data model (MongoDB)
+
+| Collection | Key fields |
+|---|---|
+| `users` | `_id, username (unique), passwordHash, disabled, createdAt` |
+| `invites` | `_id, codeHash, expiresAt, usedAt, usedBy` |
+| `sessions` | `_id, userId, refreshHash, familyId, expiresAt, revokedAt` |
+| `apiTokens` | `_id, userId, name, tokenHash, scopes[], expiresAt, lastUsedAt, revokedAt` |
+| `mailboxes` | `_id, userId, provider, address, credEnc, label, createdAt` |
+| `drafts` | `_id, userId, mailboxId, to, cc, bcc, subject, text, inReplyTo, references, providerUid?, status (draft/sent), updatedAt` |
+| `threads` | `_id, userId, mailboxId, subject, gmThreadId?, knownMessageIds[], status (active/paused), unread, lastActivityAt` |
+| `threadMessages` | `_id, threadId, messageId, inReplyTo, references[], from, to, cc, date, subject, text, folder, uid` |
+| `watchState` | `_id, mailboxId, folder, uidValidity, lastUid` |
+
+All tables have an index on `userId`. `knownMessageIds` and `threadMessages.messageId` are indexed for matching.
+
+The data layer sits behind repository interfaces, so another database could replace MongoDB later.
+
+---
+
+## 11. Tech stack
+
+- Node.js LTS + **TypeScript**
+- **Fastify**, with `@fastify/rate-limit`, `@fastify/sensible` and a zod type provider
+- **imapflow** (IMAP, IDLE, APPEND), **nodemailer** (SMTP, building messages), **mailparser**
+- **@modelcontextprotocol/sdk** (MCP server, Streamable HTTP)
+- **mongodb** driver
+- **argon2**, **jose** (JWT)
+- Tests: **vitest**
+
+---
+
+## 12. Hosting
+
+Because the watcher holds IMAP IDLE connections open, the server **must run all the time**. Hosts that put the app to sleep or run it only per request (serverless, sleeping free tiers) would break active tracking.
+
+- Database: MongoDB Atlas free tier (M0, 512 MB). It runs apart from the server host.
+- Server options: Oracle Cloud's Always Free virtual machine, a small paid VPS, or Railway.
+
+---
+
+## 13. Open questions
+
+1. **Hosting**: which always-on host.
+2. **Tiscali**: IMAP and SMTP hosts and login details, for when the adapter is built.
+3. **Admin as a user**: should the admin create a normal user account for their own mailboxes? (Recommended: yes, so the god token is only ever used for admin work.)
+4. **How long to keep thread data**: keep message bodies of tracked threads forever, or remove them after untracking or after a set time?
+
+## 14. Out of scope for v1
+- Outside notifications for thread activity (§7)
+- Sending from MCP or LLMs
+- OAuth2 login with Google
+- Downloading attachments, and attachments on drafts
+- A web interface

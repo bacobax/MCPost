@@ -1,0 +1,32 @@
+meta {
+  name: Register mailbox
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/mailboxes
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "provider": "gmail",
+    "address": "someone@gmail.com",
+    "appPassword": "{{appPassword}}",
+    "label": "Personal"
+  }
+}
+
+tests {
+  test("501 until implemented (SPEC §3)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  POST /mailboxes — SPEC §3
+
+  Scope mailboxes:write. Tests IMAP + SMTP login first. appPassword is encrypted at rest and never returned.
+}

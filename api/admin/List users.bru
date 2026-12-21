@@ -1,0 +1,23 @@
+meta {
+  name: List users
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/admin/users
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("501 until implemented (SPEC §1.2)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  GET /admin/users — SPEC §1.2
+
+  List users: { id, username, disabled, createdAt }.
+}

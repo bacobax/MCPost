@@ -1,0 +1,29 @@
+meta {
+  name: Update thread
+  type: http
+  seq: 4
+}
+
+patch {
+  url: {{baseUrl}}/threads/{{threadId}}
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "status": "paused"
+  }
+}
+
+tests {
+  test("501 until implemented (SPEC §6.5)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  PATCH /threads/:threadId — SPEC §6.5
+
+  Pause/resume watching, or mark read.
+}

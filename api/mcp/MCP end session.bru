@@ -1,0 +1,23 @@
+meta {
+  name: MCP end session
+  type: http
+  seq: 3
+}
+
+delete {
+  url: {{baseUrl}}/mcp
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("501 until implemented (SPEC §8)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  DELETE /mcp — SPEC §8
+
+  Ends the session named by the Mcp-Session-Id header.
+}

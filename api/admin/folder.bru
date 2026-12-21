@@ -1,0 +1,16 @@
+meta {
+  name: Admin
+  seq: 2
+}
+
+auth {
+  mode: bearer
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}
+
+docs {
+  SPEC §1.1, §1.2. Admin token (god token) ONLY. `adminToken` is a secret variable: set it in the app, never in a file.
+}

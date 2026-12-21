@@ -1,0 +1,39 @@
+meta {
+  name: MCP initialize
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/mcp
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+      "protocolVersion": "2025-06-18",
+      "capabilities": {},
+      "clientInfo": {
+        "name": "bruno",
+        "version": "0.0.0"
+      }
+    }
+  }
+}
+
+tests {
+  test("501 until implemented (SPEC §8)", function () {
+    expect(res.getStatus()).to.equal(501);
+  });
+}
+
+docs {
+  POST /mcp — SPEC §8
+
+  JSON-RPC initialize. For real testing use MCP Inspector: npx @modelcontextprotocol/inspector
+}
