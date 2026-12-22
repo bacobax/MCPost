@@ -1,7 +1,7 @@
 # MCPost build steps
 
 The order is fixed in [CLAUDE.md](CLAUDE.md). [SPEC.md](SPEC.md) is the source of truth for what each step must do.
-Last updated after step 7 (341 Vitest tests).
+Last updated after step 8 (425 Vitest tests).
 
 | Step | What | Status | Commit |
 |---|---|---|---|
@@ -14,7 +14,7 @@ Last updated after step 7 (341 Vitest tests).
 | 6 | Reading mail | done | |
 | 7 | Drafts and sending | done | |
 
-| 8 | Threads | todo | |
+| 8 | Threads | done | |
 | 9 | Watcher | todo | |
 | 10 | MCP | todo | |
 
@@ -65,12 +65,16 @@ Fastify app and `buildApp`, MongoDB connection (the server won't start if it can
 - Input can't add headers or hidden recipients (plain addresses, one-line subject, 50 recipients, size caps). Removing a mailbox deletes its drafts.
 - `mail-writer.ts` is injectable (`mailWriter`). Tests use a fake writer; the real SMTP sender and the renderer run against a local `smtp-server`. IMAP APPEND and deleting the old copy are only checked by hand (README, Trying Gmail and Aruba; Bruno Create draft with `saveToProvider`, Send draft needs `confirmSend: yes`).
 
-## Next: step 8, threads (SPEC §6.1 to §6.3, §6.5)
+### Step 8: threads (SPEC §6.1 to §6.3, §6.5)
+- `POST /threads` backfills a conversation from one message, both ancestors and replies (INBOX + Sent; on Gmail, \All with X-GM-THRID plus header links). Never by subject. Already tracked → 200. Rate-limited per user.
+- `GET /threads` (filters, `updatedSince`), `GET /threads/:id`, `PATCH` (pause, resume, mark read), `DELETE`. Removing a mailbox removes its threads.
+- `src/services/threads.ts` (what belongs together), `src/services/thread-source.ts` (IMAP, injectable as `threadSource`), `src/repositories/threads.ts`.
+- Tests use a fake source and a stand-in IMAP client. The real IMAP path is only checked by hand (Bruno Track thread with `trackMessageId`).
+- Left for step 9: starting and stopping the watcher (TODOs in `threads.ts`), and adding new messages to a thread.
+
+## Next: step 9, watcher (SPEC §6.4, §7)
+
 ## After that
-
-
-- Track a thread from one message: backfill through `References` and `In-Reply-To`, or `X-GM-THRID` on Gmail. Match new mail by Message-ID only, never by subject.
-- `GET /threads`, `GET /threads/:id`, `PATCH` (pause, resume, mark read), `DELETE`.
 
 ### Step 9: watcher (SPEC §6.4, §7)
 - One IMAP IDLE connection per mailbox with an active thread, restarted before 29 minutes, reconnecting with backoff, with `UID` and `UIDVALIDITY` saved. Sent is polled where IDLE can't cover it.

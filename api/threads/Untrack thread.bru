@@ -10,14 +10,21 @@ delete {
   auth: inherit
 }
 
+script:pre-request {
+  // Only runs after Track thread saved a real thread id in this session.
+  if (!/^[a-f0-9]{24}$/.test(bru.getVar("threadId") || "")) {
+    bru.runner.skipRequest();
+  }
+}
+
 tests {
-  test("501 until implemented (SPEC §6.5)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("returns 204", function () {
+    expect(res.getStatus()).to.equal(204);
   });
 }
 
 docs {
   DELETE /threads/:threadId — SPEC §6.5
 
-  Stop tracking. 204.
+  Manual: skipped unless Track thread ran. Nothing changes at the provider.
 }

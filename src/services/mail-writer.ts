@@ -30,7 +30,7 @@ function mapImapError(err: unknown): AppError {
   return new AppError(502, 'mail_server_unreachable', 'Could not reach the IMAP server', { protocol: 'imap', ...(reason ? { reason } : {}) });
 }
 
-async function withImap<T>(access: MailAccess, fn: (c: ImapFlow) => Promise<T>): Promise<T> {
+export async function withImap<T>(access: MailAccess, fn: (c: ImapFlow) => Promise<T>): Promise<T> {
   const client = new ImapFlow({
     host: access.provider.imap.host,
     port: access.provider.imap.port,
@@ -57,12 +57,16 @@ async function withImap<T>(access: MailAccess, fn: (c: ImapFlow) => Promise<T>):
 }
 
 /** Folders are found through SPECIAL-USE, never by name (SPEC §2). */
+export async function findSpecialFolder(client: ImapFlow, use: '\\Drafts' | '\\Sent' | '\\All'): Promise<string | null> {
+  return (await client.list()).find((m) => m.specialUse === use)?.path ?? null;
+}
+
 async function specialFolder(client: ImapFlow, use: '\\Drafts' | '\\Sent'): Promise<string> {
-  const found = (await client.list()).find((m) => m.specialUse === use);
+  const found = await findSpecialFolder(client, use);
   if (!found) {
     throw new AppError(422, 'folder_not_found', `This mailbox has no ${use.slice(1)} folder (IMAP SPECIAL-USE)`);
   }
-  return found.path;
+  return found;
 }
 
 async function deleteCopy(client: ImapFlow, copy: ProviderCopy): Promise<boolean> {

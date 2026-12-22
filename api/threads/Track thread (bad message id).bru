@@ -1,0 +1,33 @@
+meta {
+  name: Track thread (bad message id)
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/threads
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "mailboxId": "000000000000000000000001",
+    "messageId": "not a message id"
+  }
+}
+
+tests {
+  test("returns 400", function () {
+    expect(res.getStatus()).to.equal(400);
+  });
+  test("is validation_failed", function () {
+    expect(res.getBody().error).to.equal("validation_failed");
+  });
+}
+
+docs {
+  POST /threads — SPEC §6.2
+
+  A Message-ID looks like <id@host>, with no spaces, quotes or backslashes: it goes into an IMAP search.
+}

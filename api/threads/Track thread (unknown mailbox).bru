@@ -1,0 +1,30 @@
+meta {
+  name: Track thread (unknown mailbox)
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/threads
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "mailboxId": "000000000000000000000001",
+    "messageId": "<message-id@example.test>"
+  }
+}
+
+tests {
+  test("returns 404", function () {
+    expect(res.getStatus()).to.equal(404);
+  });
+}
+
+docs {
+  POST /threads — SPEC §1.5, §6.2
+
+  Someone else's mailbox and a missing one look the same: 404, before anything is tried at a provider.
+}

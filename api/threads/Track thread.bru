@@ -13,18 +13,34 @@ post {
 body:json {
   {
     "mailboxId": "{{mailboxId}}",
-    "messageId": "<message-id@example.com>"
+    "messageId": "{{trackMessageId}}"
+  }
+}
+
+script:pre-request {
+  // Needs a REAL mailbox and a real message. Register a mailbox first, then set trackMessageId (the
+  // message's Message-ID header, with the angle brackets) in your own git-ignored Bruno environment.
+  if (!/^[a-f0-9]{24}$/.test(bru.getVar("mailboxId") || "") || !bru.getEnvVar("trackMessageId")) {
+    bru.runner.skipRequest();
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 201 || res.getStatus() === 200) {
+    bru.setVar("threadId", res.getBody().id);
   }
 }
 
 tests {
-  test("501 until implemented (SPEC §6.2)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("is tracked: 201, or 200 if it already was", function () {
+    expect([200, 201]).to.include(res.getStatus());
+    expect(res.getBody().messageCount).to.be.greaterThan(0);
   });
 }
 
 docs {
   POST /threads — SPEC §6.2
 
-  Track the conversation a message belongs to. Backfills it and starts the watcher.
+  Manual: skipped unless a mailbox was registered and `trackMessageId` is set. Scope threads:write.
+  Get a Message-ID from Messages / List mailbox messages (`messageId`). Saves `threadId`.
 }

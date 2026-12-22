@@ -40,11 +40,11 @@ export const ROUTES: Array<[method: string, url: string, spec: string, guard: Gu
   ['DELETE', '/drafts/0123456789abcdef01234567', '§5', 'apiToken', false],
   ['POST', '/drafts/0123456789abcdef01234567/send', '§5', 'apiToken', false],
   // threads — §6
-  ['GET', '/threads', '§6.5', 'apiToken', true],
-  ['POST', '/threads', '§6.2', 'apiToken', true],
-  ['GET', '/threads/thr1', '§6.5', 'apiToken', true],
-  ['PATCH', '/threads/thr1', '§6.5', 'apiToken', true],
-  ['DELETE', '/threads/thr1', '§6.5', 'apiToken', true],
+  ['GET', '/threads', '§6.5', 'apiToken', false],
+  ['POST', '/threads', '§6.2', 'apiToken', false],
+  ['GET', '/threads/0123456789abcdef01234567', '§6.5', 'apiToken', false],
+  ['PATCH', '/threads/0123456789abcdef01234567', '§6.5', 'apiToken', false],
+  ['DELETE', '/threads/0123456789abcdef01234567', '§6.5', 'apiToken', false],
   // mcp — §8
   ['POST', '/mcp', '§8', 'apiToken', true],
   ['GET', '/mcp', '§8', 'apiToken', true],

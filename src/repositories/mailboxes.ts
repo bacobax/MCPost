@@ -64,7 +64,7 @@ export async function findMailboxSecret(
 
 /**
  * Removes a mailbox and its stored credentials. Returns false if the user has no such mailbox.
- * Its drafts go too (local copies only: the provider's own \Drafts folder is left alone). TODO(step 8): delete its tracked threads and their messages.
+ * Its drafts go too (local copies only: the provider's own \Drafts folder is left alone). Its tracked threads and their messages go too.
  * TODO(step 9): stop its watcher.
  */
 export async function deleteMailbox(db: Db, userId: ObjectId, id: ObjectId): Promise<boolean> {
@@ -72,5 +72,7 @@ export async function deleteMailbox(db: Db, userId: ObjectId, id: ObjectId): Pro
   const res = await c.mailboxes.deleteOne({ _id: id, userId });
   if (res.deletedCount === 0) return false;
   await c.drafts.deleteMany({ userId, mailboxId: id });
+  await c.threads.deleteMany({ userId, mailboxId: id });
+  await c.threadMessages.deleteMany({ userId, mailboxId: id });
   return true;
 }

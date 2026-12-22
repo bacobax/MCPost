@@ -5,23 +5,22 @@ meta {
 }
 
 get {
-  url: {{baseUrl}}/threads?unreadOnly=false
+  url: {{baseUrl}}/threads
   body: none
   auth: inherit
 }
 
-params:query {
-  unreadOnly: false
-}
-
 tests {
-  test("501 until implemented (SPEC §6.5)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("has items", function () {
+    expect(res.getBody().items).to.be.an("array");
   });
 }
 
 docs {
   GET /threads — SPEC §6.5
 
-  Most recent activity first. Poll with updatedSince / unreadOnly (notifications are deferred).
+  Most recent activity first. Query: mailboxId, updatedSince (ISO date-time), unreadOnly, status. Always runs.
 }

@@ -5,6 +5,7 @@ import type { AuthService } from './services/auth.js';
 import type { MailboxService } from './services/mailboxes.js';
 import type { MessageService } from './services/messages.js';
 import type { DraftService } from './services/drafts.js';
+import type { ThreadService } from './services/threads.js';
 
 /** The authenticated user of a request, set by the auth guard of the route group. */
 export interface AuthUser {
@@ -26,6 +27,8 @@ declare module 'fastify' {
     messageService: MessageService;
     /** Drafts and sending (src/services/drafts.ts). */
     draftService: DraftService;
+    /** Tracked conversations (src/services/threads.ts). */
+    threadService: ThreadService;
   }
 
   interface FastifyRequest {

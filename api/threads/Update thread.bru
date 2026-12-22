@@ -12,18 +12,29 @@ patch {
 
 body:json {
   {
-    "status": "paused"
+    "status": "paused",
+    "unread": false
+  }
+}
+
+script:pre-request {
+  // Only runs after Track thread saved a real thread id in this session.
+  if (!/^[a-f0-9]{24}$/.test(bru.getVar("threadId") || "")) {
+    bru.runner.skipRequest();
   }
 }
 
 tests {
-  test("501 until implemented (SPEC §6.5)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("is paused", function () {
+    expect(res.getBody().status).to.equal("paused");
   });
 }
 
 docs {
   PATCH /threads/:threadId — SPEC §6.5
 
-  Pause/resume watching, or mark read.
+  Manual: skipped unless Track thread ran. status: active | paused; unread: false.
 }

@@ -19,6 +19,8 @@ describe('drafts', () => {
   let failSave = false;
   let failSend: AppError | null = null;
   let sendDelay = 0;
+  /** When set, send() reports it has started and then waits: no timers, so no flakiness under load. */
+  let gate: { started: () => void; release: Promise<void> } | null = null;
   let chain: string[] | null = null;
 
   const reader: MailReader = {
@@ -36,6 +38,10 @@ describe('drafts', () => {
     async removeDraft(_a, copy) { log.push(`remove:${copy.uid}`); return true; },
     async send(a, m) {
       if (sendDelay) await new Promise((r) => setTimeout(r, sendDelay));
+      if (gate) {
+        gate.started();
+        await gate.release;
+      }
       if (failSend) throw failSend;
       sent.push({ raw: m.raw.toString('utf8'), envelopeTo: m.envelopeTo, address: a.address });
       log.push('smtp');
@@ -51,7 +57,7 @@ describe('drafts', () => {
   afterAll(() => closeTestApp(app));
   beforeEach(async () => {
     nextUid = 100; log.length = 0; sent.length = 0; saved.length = 0;
-    failSave = false; failSend = null; sendDelay = 0; chain = null;
+    failSave = false; failSend = null; sendDelay = 0; chain = null; gate = null;
     await Promise.all([c.users.deleteMany({}), c.apiTokens.deleteMany({}), c.mailboxes.deleteMany({}), c.drafts.deleteMany({})]);
   });
 
@@ -303,12 +309,17 @@ describe('drafts', () => {
     it('while a send is running the draft can be neither edited nor deleted', async () => {
       const u = await user('olga');
       const d = (await create(u.headers, (await mailbox(u.headers)).id, body())).json();
-      sendDelay = 200;
+      let release!: () => void;
+      const released = new Promise<void>((r) => (release = r));
+      const inSmtp = new Promise<void>((started) => (gate = { started, release: released }));
       const pending = call(u.headers, 'POST', `/drafts/${d.id}/send`);
-      await new Promise((r) => setTimeout(r, 60));
+      // light-my-request only sends once the promise is observed.
+      const done = pending.then((r) => r);
+      await inSmtp;
       expect((await call(u.headers, 'PATCH', `/drafts/${d.id}`, { subject: 'x' })).statusCode).toBe(409);
       expect((await call(u.headers, 'DELETE', `/drafts/${d.id}`)).statusCode).toBe(409);
-      expect((await pending).statusCode).toBe(200);
+      release();
+      expect((await done).statusCode).toBe(200);
     });
 
     it('a refused or unreachable provider sends nothing and leaves a draft that can be retried', async () => {

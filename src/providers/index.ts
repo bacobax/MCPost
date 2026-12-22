@@ -6,8 +6,8 @@
  * Custom domains are fine on either (Google Workspace, Aruba hosting), so the address is not
  * checked against the provider.
  *
- * The planned `threadIdFor` (Gmail X-GM-THRID) and `watchFolders` members of the SPEC interface
- * arrive with threads (step 8) and the watcher (step 9).
+ * The SPEC interface's `threadIdFor` is the `nativeThreads` flag (the id itself is read by
+ * src/services/thread-source.ts). `watchFolders` arrives with the watcher (step 9).
  */
 
 export const PROVIDER_IDS = ['gmail', 'aruba'] as const;
@@ -27,6 +27,8 @@ export interface MailProvider {
   auth: 'app-password';
   /** true = the provider files a copy of sent mail in Sent by itself (Gmail does), so we must not append one. */
   savesSentCopy: boolean;
+  /** true = the server groups conversations itself (Gmail X-GM-THRID, searched in the \All folder). */
+  nativeThreads: boolean;
   /** Cleans up what the user typed. Gmail shows app passwords as four groups of four letters. */
   normalizePassword(password: string): string;
 }
@@ -38,6 +40,7 @@ export const PROVIDERS: Readonly<Record<ProviderId, MailProvider>> = {
     smtp: { host: 'smtp.gmail.com', port: 465, secure: true },
     auth: 'app-password',
     savesSentCopy: true,
+    nativeThreads: true,
     normalizePassword: (password) => password.replace(/\s+/g, ''),
   },
   aruba: {
@@ -46,6 +49,7 @@ export const PROVIDERS: Readonly<Record<ProviderId, MailProvider>> = {
     smtp: { host: 'smtps.aruba.it', port: 465, secure: true },
     auth: 'app-password',
     savesSentCopy: false,
+    nativeThreads: false,
     // A mailbox password may contain spaces, so it is used exactly as typed.
     normalizePassword: (password) => password,
   },

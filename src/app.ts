@@ -18,6 +18,8 @@ import { imapMailReader, type MailReader } from './services/mail-reader.js';
 import { createMessageService } from './services/messages.js';
 import { imapMailWriter, type MailWriter } from './services/mail-writer.js';
 import { createDraftService } from './services/drafts.js';
+import { imapThreadSource, type ThreadSource } from './services/thread-source.js';
+import { createThreadService } from './services/threads.js';
 
 export interface BuildAppOptions {
   /** false = no logging (tests). */
@@ -28,6 +30,8 @@ export interface BuildAppOptions {
   mailReader?: MailReader;
   /** Saves drafts over IMAP and sends over SMTP (SPEC §5). Tests pass a fake, so no socket is opened. */
   mailWriter?: MailWriter;
+  /** The IMAP lookups behind thread tracking (SPEC §6). Tests pass a fake, so no socket is opened. */
+  threadSource?: ThreadSource;
 }
 
 /**
@@ -78,6 +82,8 @@ export async function buildApp(config: AppConfig, opts: BuildAppOptions = {}): P
     'draftService',
     createDraftService(app.mongo.db, app.mailboxService, opts.mailReader ?? imapMailReader, opts.mailWriter ?? imapMailWriter, app.log),
   );
+
+  app.decorate('threadService', createThreadService(app.mongo.db, app.mailboxService, opts.threadSource ?? imapThreadSource, app.log));
 
   // Filled in by the auth guard of each route group; null until then. Declared once, at the root,
   // so every plugin shares the same request shape.

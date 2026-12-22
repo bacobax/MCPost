@@ -1,0 +1,23 @@
+meta {
+  name: Get thread (unknown)
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{baseUrl}}/threads/000000000000000000000001
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("returns 404", function () {
+    expect(res.getStatus()).to.equal(404);
+  });
+}
+
+docs {
+  GET /threads/:id — SPEC §1.5, §6.5
+
+  Another user's thread and a missing one look the same: 404.
+}

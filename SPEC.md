@@ -222,6 +222,14 @@ A **thread** is a whole conversation. The user flags any one message: the first 
 2. **Backfill**: follow its `References` and `In-Reply-To` headers. Search the inbox and Sent, or on Gmail `\All`, for every related `Message-ID`. On Gmail, fetch by `X-GM-THRID` instead.
 3. Store the thread and its messages in date order.
 
+Details:
+- `messageId` is `<id@host>`, without spaces, quotes or backslashes (it goes into an IMAP search); anything else is `400`. Scope `threads:write`. Rate-limited per user (same limit as `/auth/*`), because a backfill is several searches and downloads at the provider.
+- The backfill goes **both ways**: ancestors (the flagged message's `References` and `In-Reply-To`) and replies (messages that reference an id already in the conversation), repeated until nothing new turns up. Every match is compared exactly, because IMAP header search also matches substrings. Drafts are left out.
+- On Gmail the conversation is everything in `\All` with the flagged message's `X-GM-THRID`, **plus** whatever the header search finds there from those messages: Gmail can file a reply under another thread id (a changed subject, say), and §6.3 counts both links. If Gmail refuses the header search, the thread-id result is kept. If All Mail is hidden from IMAP, the header search over INBOX and Sent is used instead. Other folders (Archive, custom ones) aren't searched.
+- At most 200 messages are stored (the flagged one always among them), each with at most 50,000 characters of plain text; attachments aren't stored. A message in both INBOX and Sent counts once.
+- A conversation is **already tracked** when the Message-ID (or any id found during the backfill, or the Gmail thread id) is in a thread of that mailbox: `200` with that thread, unchanged. A new message is added by the watcher (§6.4), not by tracking again. The same conversation in two mailboxes is two threads.
+- A flagged message that isn't found is `404`, even if replies to it are. Provider failures are `422` / `502` as when reading. In all these cases nothing is stored.
+
 ### 6.3 Matching rule
 A new message belongs to a tracked thread when:
 - its `Message-ID`, `In-Reply-To` or any `References` ID is already known in that thread; **or**
@@ -238,6 +246,11 @@ There is no matching by subject line, because that gives too many false matches.
 
 ### 6.5 Endpoints
 `GET /threads?updatedSince=…`, `GET /threads/:id` (the full conversation, oldest first), `PATCH /threads/:id` (pause, resume, mark read), `DELETE /threads/:id` (untrack).
+
+- Summary: `{ id, mailboxId, subject, participants, status, unread, messageCount, lastActivityAt }`. `GET /threads` is ordered by `lastActivityAt` (date of the newest message), at most 500, with `mailboxId`, `status`, `unreadOnly` and `updatedSince` filters.
+- `updatedSince` returns threads that were tracked, or got a message, after that moment by the server's clock, so a message that arrives late with an old date isn't missed.
+- A newly tracked thread is `active` and not `unread`. `PATCH` takes `status` and/or `unread: false` (at least one). Reading a thread doesn't clear `unread`.
+- `DELETE` removes the thread and its stored messages; nothing changes at the provider. Removing a mailbox does the same for all its threads.
 
 ---
 
@@ -281,7 +294,7 @@ Anyone in the world can write the emails an LLM reads, so they may contain promp
 ## 9. Security checklist
 
 - Passwords: **argon2id**. API and refresh tokens: stored as SHA-256 hashes. App passwords: AES-256-GCM (`CREDENTIALS_KEY`).
-- Rate limiting (`@fastify/rate-limit`) on `/auth/*` (10/min per IP by default), `/admin/*` (30/min) and `POST /me/password` and `POST /mailboxes` (same limit as `/auth/*`, counted after the guard, so only authenticated callers use it up; `/mailboxes` counts per user). The limit is checked **before** the admin token, so wrong guesses count too. Behind a proxy, `TRUST_PROXY=true` makes it use the real client IP: **exactly one proxy hop is trusted**, so the client IP is the address that proxy added last to `X-Forwarded-For`, and anything the client wrote there itself is ignored. With two proxies in a row (a CDN in front of the host's router) all clients behind one CDN server would share a limit. Leave it `false` unless clients can reach the server only through that proxy: anyone who connects directly is taken for the proxy and can fake their address. The store is in memory, which is fine for one server process.
+- Rate limiting (`@fastify/rate-limit`) on `/auth/*` (10/min per IP by default), `/admin/*` (30/min) and `POST /me/password`, `POST /mailboxes`, `POST /threads` (same limit as `/auth/*`, counted after the guard, so only authenticated callers use it up; `/mailboxes` counts per user). The limit is checked **before** the admin token, so wrong guesses count too. Behind a proxy, `TRUST_PROXY=true` makes it use the real client IP: **exactly one proxy hop is trusted**, so the client IP is the address that proxy added last to `X-Forwarded-For`, and anything the client wrote there itself is ignored. With two proxies in a row (a CDN in front of the host's router) all clients behind one CDN server would share a limit. Leave it `false` unless clients can reach the server only through that proxy: anyone who connects directly is taken for the proxy and can fake their address. The store is in memory, which is fine for one server process.
 - Logs hide `Authorization` headers, passwords, app passwords and tokens. The MongoDB URI is never logged or returned (Atlas URIs contain credentials); errors name only its host and database.
 - Every request body is checked against a **zod** schema.
 - HTTPS is required in production, through the host or a reverse proxy.
@@ -320,8 +333,8 @@ The server refuses to start if the database can't be reached within `MONGODB_TIM
 | `apiTokens` | `_id, userId, name, tokenHash (unique), prefix, scopes[], createdAt, expiresAt, lastUsedAt, revokedAt`. Revoked tokens are kept (they show in the list with `revokedAt`). |
 | `mailboxes` | `_id, userId, provider, address, credEnc, label, createdAt` |
 | `drafts` | `_id, userId, mailboxId, to, cc, bcc, subject, text, inReplyTo, references, providerUid?, status (draft/sent), updatedAt` |
-| `threads` | `_id, userId, mailboxId, subject, gmThreadId?, knownMessageIds[], status (active/paused), unread, lastActivityAt` |
-| `threadMessages` | `_id, threadId, messageId, inReplyTo, references[], from, to, cc, date, subject, text, folder, uid` |
+| `threads` | `_id, userId, mailboxId, subject, participants[], gmThreadId?, knownMessageIds[], status (active/paused), unread, messageCount, lastActivityAt, createdAt, updatedAt` |
+| `threadMessages` | `_id, threadId, userId, mailboxId, messageId, inReplyTo, references[], from, to, cc, date, subject, text, folder, uid` |
 | `watchState` | `_id, mailboxId, folder, uidValidity, lastUid` |
 
 All tables have an index on `userId`. `knownMessageIds` and `threadMessages.messageId` are indexed for matching.

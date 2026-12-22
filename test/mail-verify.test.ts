@@ -105,6 +105,7 @@ const providerAt = (imapPort: number, smtpPort: number): MailProvider => ({
   smtp: { host: '127.0.0.1', port: smtpPort, secure: false },
   auth: 'app-password',
   savesSentCopy: false,
+    nativeThreads: false,
   normalizePassword: (p) => p,
 });
 

@@ -109,6 +109,48 @@ export interface DraftDoc {
   updatedAt: Date;
 }
 
+/** A tracked conversation (SPEC §6). */
+export interface ThreadDoc {
+  _id: ObjectId;
+  userId: ObjectId;
+  mailboxId: ObjectId;
+  /** Subject of the oldest message. Display only: nothing is ever matched by subject. */
+  subject: string;
+  participants: string[];
+  /** Gmail's X-GM-THRID, as a string (it is a 64-bit number). null elsewhere. */
+  gmThreadId: string | null;
+  /** Every Message-ID seen in the conversation, including referenced ones that weren't found. Never empty. */
+  knownMessageIds: string[];
+  status: 'active' | 'paused';
+  unread: boolean;
+  messageCount: number;
+  /** Date of the newest message. */
+  lastActivityAt: Date;
+  createdAt: Date;
+  /** When the server last added messages; `updatedSince` filters on this, so a late, old-dated message isn't missed. */
+  updatedAt: Date;
+}
+
+/** One message of a tracked thread. Only visible through its thread document. */
+export interface ThreadMessageDoc {
+  _id: ObjectId;
+  threadId: ObjectId;
+  userId: ObjectId;
+  mailboxId: ObjectId;
+  messageId: string | null;
+  inReplyTo: string | null;
+  references: string[];
+  from: string[];
+  to: string[];
+  cc: string[];
+  date: Date | null;
+  subject: string;
+  /** Plain text, untrusted (SPEC §8.1). */
+  text: string;
+  folder: string;
+  uid: number;
+}
+
 export interface Collections {
   invites: Collection<InviteDoc>;
   users: Collection<UserDoc>;
@@ -116,6 +158,8 @@ export interface Collections {
   apiTokens: Collection<ApiTokenDoc>;
   mailboxes: Collection<MailboxDoc>;
   drafts: Collection<DraftDoc>;
+  threads: Collection<ThreadDoc>;
+  threadMessages: Collection<ThreadMessageDoc>;
 }
 
 export function collections(db: Db): Collections {
@@ -126,6 +170,8 @@ export function collections(db: Db): Collections {
     apiTokens: db.collection<ApiTokenDoc>('apiTokens'),
     mailboxes: db.collection<MailboxDoc>('mailboxes'),
     drafts: db.collection<DraftDoc>('drafts'),
+    threads: db.collection<ThreadDoc>('threads'),
+    threadMessages: db.collection<ThreadMessageDoc>('threadMessages'),
   };
 }
 
@@ -149,5 +195,15 @@ export async function ensureIndexes(db: Db): Promise<void> {
     c.mailboxes.createIndex({ userId: 1, address: 1 }, { unique: true, name: 'userId_address_unique' }),
     c.drafts.createIndex({ userId: 1, updatedAt: -1 }, { name: 'userId_updatedAt' }),
     c.drafts.createIndex({ mailboxId: 1 }, { name: 'mailboxId' }),
+    c.threads.createIndex({ userId: 1, lastActivityAt: -1 }, { name: 'userId_lastActivityAt' }),
+    // Multikey and unique: two threads of one mailbox can't share a Message-ID, so two requests
+    // tracking the same conversation at once end up with one thread.
+    c.threads.createIndex({ userId: 1, mailboxId: 1, knownMessageIds: 1 }, { unique: true, name: 'mailbox_knownMessageIds_unique' }),
+    c.threads.createIndex(
+      { userId: 1, mailboxId: 1, gmThreadId: 1 },
+      { unique: true, name: 'mailbox_gmThreadId_unique', partialFilterExpression: { gmThreadId: { $type: 'string' } } },
+    ),
+    c.threadMessages.createIndex({ userId: 1, threadId: 1, date: 1 }, { name: 'userId_threadId_date' }),
+    c.threadMessages.createIndex({ userId: 1, mailboxId: 1, messageId: 1 }, { name: 'userId_mailboxId_messageId' }),
   ]);
 }

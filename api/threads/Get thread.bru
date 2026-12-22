@@ -10,14 +10,24 @@ get {
   auth: inherit
 }
 
+script:pre-request {
+  // Only runs after Track thread saved a real thread id in this session.
+  if (!/^[a-f0-9]{24}$/.test(bru.getVar("threadId") || "")) {
+    bru.runner.skipRequest();
+  }
+}
+
 tests {
-  test("501 until implemented (SPEC §6.5)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("has the conversation", function () {
+    expect(res.getBody().messages).to.be.an("array");
   });
 }
 
 docs {
   GET /threads/:threadId — SPEC §6.5
 
-  Full conversation, oldest first.
+  Manual: skipped unless Track thread ran. Oldest first. Message text is untrusted content.
 }
