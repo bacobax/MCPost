@@ -6,6 +6,8 @@ import type { MailboxService } from './services/mailboxes.js';
 import type { MessageService } from './services/messages.js';
 import type { DraftService } from './services/drafts.js';
 import type { ThreadService } from './services/threads.js';
+import type { Watcher } from './services/watcher.js';
+import type { EventBus } from './lib/events.js';
 
 /** The authenticated user of a request, set by the auth guard of the route group. */
 export interface AuthUser {
@@ -27,6 +29,10 @@ declare module 'fastify' {
     messageService: MessageService;
     /** Drafts and sending (src/services/drafts.ts). */
     draftService: DraftService;
+    /** Follows mailboxes with active threads (src/services/watcher.ts). */
+    watcher: Watcher;
+    /** In-process events (SPEC §7). */
+    events: EventBus;
     /** Tracked conversations (src/services/threads.ts). */
     threadService: ThreadService;
   }

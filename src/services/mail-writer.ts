@@ -21,7 +21,7 @@ export interface MailWriter {
   saveSent(access: MailAccess, raw: Buffer): Promise<void>;
 }
 
-function mapImapError(err: unknown): AppError {
+export function mapImapError(err: unknown): AppError {
   const e = err as { authenticationFailed?: boolean; code?: unknown } | null;
   if (e?.authenticationFailed) {
     return new AppError(422, 'mailbox_login_failed', 'The provider refused the stored login: register the mailbox again', { protocol: 'imap' });

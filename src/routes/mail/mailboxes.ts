@@ -25,7 +25,7 @@ export const mailboxRoutes: FastifyPluginAsyncZod = async (app) => {
    * GET /mailboxes — the user's registered mailboxes, oldest first.  §3
    * Scope: mail:read
    * 200: { items: [{ id, provider, address, label, createdAt, watching }] }   never credentials
-   *   watching: true while the watcher follows the mailbox; always false until step 9.
+   *   watching: true while the watcher follows the mailbox; see SPEC §6.4.
    */
   app.get(
     '/mailboxes',
@@ -35,7 +35,8 @@ export const mailboxRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (request) => {
       const { user } = apiTokenContext(request);
-      return { items: await app.mailboxService.list(user.id) };
+      const items = await app.mailboxService.list(user.id);
+      return { items: items.map((m) => ({ ...m, watching: app.watcher.isWatching(m.id) })) };
     },
   );
 
@@ -99,16 +100,18 @@ export const mailboxRoutes: FastifyPluginAsyncZod = async (app) => {
    * DELETE /mailboxes/:id — remove a mailbox.  §3
    * Scope: mailboxes:write
    * Deletes the mailbox and its stored credentials. 204. Someone else's or unknown mailbox → 404.
-   * TODO: also delete its drafts (step 7) and tracked threads (step 8), and stop its watcher (step 9).
+   * Also deletes its drafts and tracked threads, and stops its watcher.
    */
   app.delete(
     '/mailboxes/:id',
     { config: { scope: 'mailboxes:write' }, schema: { params: idParams } },
     async (request, reply) => {
       const { user } = apiTokenContext(request);
-      if (!(await app.mailboxService.remove(user.id, toObjectId(request.params.id)))) {
+      const id = toObjectId(request.params.id);
+      if (!(await app.mailboxService.remove(user.id, id))) {
         throw new AppError(404, 'not_found', 'Mailbox not found');
       }
+      await app.watcher.sync(user.id, id);
       return reply.code(204).send();
     },
   );

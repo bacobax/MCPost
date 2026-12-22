@@ -50,7 +50,7 @@ export async function setUserDisabled(db: Db, id: ObjectId, disabled: boolean): 
       c.sessions.updateMany({ userId: id, revokedAt: null }, { $set: { revokedAt: now } }),
       c.apiTokens.updateMany({ userId: id, revokedAt: null }, { $set: { revokedAt: now } }),
     ]);
-    // TODO(§6.4, step 9): stop the user's mailbox watchers.
+    // Their mailbox watchers are stopped by the route (src/services/watcher.ts).
   }
   return toView(doc);
 }

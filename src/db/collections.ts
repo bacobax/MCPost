@@ -129,6 +129,8 @@ export interface ThreadDoc {
   createdAt: Date;
   /** When the server last added messages; `updatedSince` filters on this, so a late, old-dated message isn't missed. */
   updatedAt: Date;
+  /** Where the watcher was when the thread was paused; resuming reads on from there. */
+  resumeFrom?: FolderCursor[];
 }
 
 /** One message of a tracked thread. Only visible through its thread document. */
@@ -151,6 +153,24 @@ export interface ThreadMessageDoc {
   uid: number;
 }
 
+/** A position in a folder: everything up to `lastUid` has been looked at. */
+export interface FolderCursor {
+  folder: string;
+  uidValidity: string;
+  lastUid: number;
+  /** When the folder was last read this far; used to read by date if UIDVALIDITY changes. */
+  scannedAt: Date;
+}
+
+/** The watcher's cursor for one folder of a mailbox (SPEC §6.4). */
+export interface WatchStateDoc extends FolderCursor {
+  _id: ObjectId;
+  userId: ObjectId;
+  mailboxId: ObjectId;
+  /** Bumped when the cursor is moved back, so a scan running meanwhile doesn't move it forward again. */
+  rev: number;
+}
+
 export interface Collections {
   invites: Collection<InviteDoc>;
   users: Collection<UserDoc>;
@@ -160,6 +180,7 @@ export interface Collections {
   drafts: Collection<DraftDoc>;
   threads: Collection<ThreadDoc>;
   threadMessages: Collection<ThreadMessageDoc>;
+  watchState: Collection<WatchStateDoc>;
 }
 
 export function collections(db: Db): Collections {
@@ -172,6 +193,7 @@ export function collections(db: Db): Collections {
     drafts: db.collection<DraftDoc>('drafts'),
     threads: db.collection<ThreadDoc>('threads'),
     threadMessages: db.collection<ThreadMessageDoc>('threadMessages'),
+    watchState: db.collection<WatchStateDoc>('watchState'),
   };
 }
 
@@ -205,5 +227,11 @@ export async function ensureIndexes(db: Db): Promise<void> {
     ),
     c.threadMessages.createIndex({ userId: 1, threadId: 1, date: 1 }, { name: 'userId_threadId_date' }),
     c.threadMessages.createIndex({ userId: 1, mailboxId: 1, messageId: 1 }, { name: 'userId_mailboxId_messageId' }),
+    // A thread holds a message once, however often the watcher reads it.
+    c.threadMessages.createIndex(
+      { threadId: 1, messageId: 1 },
+      { unique: true, name: 'threadId_messageId_unique', partialFilterExpression: { messageId: { $type: 'string' } } },
+    ),
+    c.watchState.createIndex({ userId: 1, mailboxId: 1, folder: 1 }, { unique: true, name: 'mailbox_folder_unique' }),
   ]);
 }

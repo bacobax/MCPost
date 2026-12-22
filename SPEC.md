@@ -128,7 +128,7 @@ interface MailProvider {
   smtp: { host: string; port: number; secure: boolean };
   auth: 'app-password';
   threadIdFor?(msg: FetchedMessage): string | undefined; // e.g. Gmail X-GM-THRID
-  watchFolders(client: ImapFlow): Promise<string[]>;      // folders the watcher follows
+  // watchFolders(provider, specialFolders): the folders the watcher reads, the last one with IDLE (§6.4)
 }
 ```
 
@@ -151,8 +151,8 @@ Special folders such as Drafts and Sent are found through **IMAP SPECIAL-USE** (
   - A user can register an address once (any provider): a second try is `409 mailbox_exists`, checked before any login. The same address can belong to different users.
   - Rate-limited per user (same limit as `/auth/*`), because the endpoint makes the server try passwords at the provider.
 - The app password is encrypted at rest with **AES-256-GCM**. The key comes from `CREDENTIALS_KEY` in the environment (required; 32 random bytes, base64). Each value uses a new random IV, and is bound to its user and mailbox, so a ciphertext copied to another record doesn't decrypt. It is never returned or logged.
-- `GET /mailboxes` (scope `mail:read`) lists the caller's mailboxes as `{ "items": […] }`, never with credentials. `watching` is always `false` until the watcher exists (§6.4).
-- `DELETE /mailboxes/:id` (scope `mailboxes:write`) removes the mailbox and its stored credentials. Another user's mailbox is `404`. Deleting its drafts, tracked threads and watcher comes with those features (steps 7 to 9).
+- `GET /mailboxes` (scope `mail:read`) lists the caller's mailboxes as `{ "items": […] }`, never with credentials. `watching` is `true` while the watcher holds a connection to the mailbox (§6.4).
+- `DELETE /mailboxes/:id` (scope `mailboxes:write`) removes the mailbox and its stored credentials. Another user's mailbox is `404`. Its drafts (the local copies) and tracked threads are deleted too, and its watcher stops.
 
 ---
 
@@ -239,11 +239,16 @@ A new message belongs to a tracked thread when:
 There is no matching by subject line, because that gives too many false matches.
 
 ### 6.4 Watcher (active)
-- One long-lived **IMAP IDLE** connection for each mailbox that has at least one active thread, watching the inbox. On Gmail it watches `\All`, which includes sent mail.
-- For providers where IDLE can't cover Sent, the Sent folder is **polled** every 5 minutes, configurable.
-- IDLE is restarted at least every 29 minutes, as RFC 2177 requires. Lost connections reconnect with exponential backoff.
-- The last seen `UID` and `UIDVALIDITY` are saved for each folder, so a restart picks up where it left off without missing or repeating messages.
-- When a message matches, the server adds it to the thread, updates `lastActivityAt`, marks the thread **unread** and emits an internal `thread.message_added` event (§7).
+- One long-lived **IMAP IDLE** connection for each mailbox that has at least one active thread (and an enabled user), watching the inbox. On Gmail it watches `\All`, which includes sent mail. It is read-only.
+- Where IDLE can't cover Sent (no `\All`), Sent is read every time the inbox wakes the watcher and at least every 5 minutes (`WATCH_POLL_SECONDS`). Sent is read before the inbox, so a reply to a message just sent is matched.
+- IDLE is restarted at least every 29 minutes, as RFC 2177 requires. Lost connections reconnect with exponential backoff, up to 5 minutes; a refused login waits 30 minutes.
+- The last seen `UID` and `UIDVALIDITY` are saved for each folder, so a restart picks up where it left off without missing or repeating messages. After a `UIDVALIDITY` change the folder is read again by date, and messages already stored are recognised.
+- A backfill notes where each folder ends before it searches, and the watcher reads again from there: a message that arrives while a conversation is being tracked isn't lost.
+- When a message matches (§6.3; drafts never do), the server adds it to one thread, updates `lastActivityAt`, marks the thread **unread** and emits an internal `thread.message_added` event (§7). Reading the same message again changes nothing.
+- A **paused** thread gets nothing. Resuming it adds what arrived while it was paused.
+- The limits of §6.2 hold for new mail: a thread keeps its newest 200 messages (older ones are dropped) and stops remembering new Message-IDs after 500.
+- Disabling a user stops their watchers; enabling them again restarts them. `WATCHER_ENABLED=false` switches the watcher off for the whole server.
+- The server runs as a single process: two instances on one database would both watch every mailbox.
 
 ### 6.5 Endpoints
 `GET /threads?updatedSince=…`, `GET /threads/:id` (the full conversation, oldest first), `PATCH /threads/:id` (pause, resume, mark read), `DELETE /threads/:id` (untrack).
@@ -334,9 +339,9 @@ The server refuses to start if the database can't be reached within `MONGODB_TIM
 | `apiTokens` | `_id, userId, name, tokenHash (unique), prefix, scopes[], createdAt, expiresAt, lastUsedAt, revokedAt`. Revoked tokens are kept (they show in the list with `revokedAt`). |
 | `mailboxes` | `_id, userId, provider, address, credEnc, label, createdAt` |
 | `drafts` | `_id, userId, mailboxId, to, cc, bcc, subject, text, inReplyTo, references, providerUid?, status (draft/sent), updatedAt` |
-| `threads` | `_id, userId, mailboxId, subject, participants[], gmThreadId?, knownMessageIds[], status (active/paused), unread, messageCount, lastActivityAt, createdAt, updatedAt` |
+| `threads` | `_id, userId, mailboxId, subject, participants[], gmThreadId?, knownMessageIds[], status (active/paused), unread, messageCount, lastActivityAt, createdAt, updatedAt, resumeFrom?` |
 | `threadMessages` | `_id, threadId, userId, mailboxId, messageId, inReplyTo, references[], from, to, cc, date, subject, text, folder, uid` |
-| `watchState` | `_id, mailboxId, folder, uidValidity, lastUid` |
+| `watchState` | `_id, userId, mailboxId, folder, uidValidity, lastUid, rev, scannedAt` |
 
 All tables have an index on `userId`. `knownMessageIds` and `threadMessages.messageId` are indexed for matching.
 

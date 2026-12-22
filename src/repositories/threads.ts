@@ -1,5 +1,5 @@
 import { MongoServerError, type Db, type Filter, type ObjectId } from 'mongodb';
-import { collections, type ThreadDoc, type ThreadMessageDoc } from '../db/collections.js';
+import { collections, type FolderCursor, type ThreadDoc, type ThreadMessageDoc } from '../db/collections.js';
 
 /**
  * Tracked threads — SPEC §6. Every query is filtered by `userId`: another user's thread is just not found.
@@ -164,6 +164,38 @@ export async function updateThread(
   return doc ? toThreadSummary(doc) : null;
 }
 
+/** The mailbox of one of the user's threads, its status and where to resume from. */
+export function findThreadWatch(
+  db: Db,
+  userId: ObjectId,
+  id: ObjectId,
+): Promise<Pick<ThreadDoc, '_id' | 'mailboxId' | 'status' | 'resumeFrom'> | null> {
+  return collections(db).threads.findOne({ _id: id, userId }, { projection: { mailboxId: 1, status: 1, resumeFrom: 1 } });
+}
+
+export async function setResumeFrom(db: Db, userId: ObjectId, id: ObjectId, resumeFrom: FolderCursor[]): Promise<void> {
+  await collections(db).threads.updateOne({ _id: id, userId, status: 'active' }, { $set: { resumeFrom } });
+}
+
+export async function clearResumeFrom(db: Db, userId: ObjectId, id: ObjectId): Promise<void> {
+  await collections(db).threads.updateOne({ _id: id, userId }, { $unset: { resumeFrom: '' } });
+}
+
+export async function hasActiveThread(db: Db, userId: ObjectId, mailboxId: ObjectId): Promise<boolean> {
+  return (await collections(db).threads.countDocuments({ userId, mailboxId, status: 'active' }, { limit: 1 })) > 0;
+}
+
+/** Every mailbox with something to watch. For startup only: the one query not scoped to a user. */
+export async function listWatchedMailboxes(db: Db): Promise<Array<{ userId: ObjectId; mailboxId: ObjectId }>> {
+  const rows = await collections(db)
+    .threads.aggregate<{ _id: { userId: ObjectId; mailboxId: ObjectId } }>([
+      { $match: { status: 'active' } },
+      { $group: { _id: { userId: '$userId', mailboxId: '$mailboxId' } } },
+    ])
+    .toArray();
+  return rows.map((r) => r._id);
+}
+
 /** false = not this user's thread. The thread goes first, so its messages are never visible without it. */
 export async function deleteThread(db: Db, userId: ObjectId, id: ObjectId): Promise<boolean> {
   const c = collections(db);
@@ -171,4 +203,109 @@ export async function deleteThread(db: Db, userId: ObjectId, id: ObjectId): Prom
   if (res.deletedCount === 0) return false;
   await c.threadMessages.deleteMany({ userId, threadId: id });
   return true;
+}
+
+/** The active threads of a mailbox that a new message with these ids could belong to (SPEC §6.3). */
+export function findThreadsForMessage(
+  db: Db,
+  userId: ObjectId,
+  mailboxId: ObjectId,
+  ids: { messageIds: string[]; gmThreadId: string | null },
+): Promise<ThreadDoc[]> {
+  const any: Filter<ThreadDoc>[] = [];
+  if (ids.messageIds.length > 0) any.push({ knownMessageIds: { $in: ids.messageIds } });
+  if (ids.gmThreadId) any.push({ gmThreadId: ids.gmThreadId });
+  if (any.length === 0) return Promise.resolve([]);
+  return collections(db).threads.find({ userId, mailboxId, status: 'active', $or: any }, { sort: { createdAt: 1, _id: 1 } }).toArray();
+}
+
+export const MAX_STORED_MESSAGES = 200;
+const MAX_STORED_IDS = 500;
+const MAX_STORED_PARTICIPANTS = 100;
+
+const addressOf = (person: string) => (/<([^<>]*)>\s*$/.exec(person)?.[1] ?? person).trim().toLowerCase();
+
+/** The people of a conversation, each address once, in order of appearance. */
+export function mergeParticipants(known: string[], more: string[]): string[] {
+  const out = new Map<string, string>();
+  for (const person of [...known, ...more]) {
+    const address = addressOf(person);
+    if (address && !out.has(address) && out.size < MAX_STORED_PARTICIPANTS) out.set(address, person);
+  }
+  return [...out.values()];
+}
+
+/**
+ * Adds a new message to a thread and marks it unread. Safe to repeat: false = the thread already has
+ * the message, or is no longer active. No transaction: the message is stored first and the count is
+ * taken from what is stored, so reading the message again finishes an interrupted write.
+ */
+export async function addThreadMessage(
+  db: Db,
+  thread: ThreadDoc,
+  message: ThreadMessageDoc,
+  ids: string[],
+): Promise<boolean> {
+  const c = collections(db);
+  const { _id: threadId, userId, mailboxId } = thread;
+  const mine = { userId, threadId };
+  const same = message.messageId !== null ? { messageId: message.messageId } : { messageId: null, folder: message.folder, uid: message.uid };
+
+  let repeat = (await c.threadMessages.countDocuments({ ...mine, ...same }, { limit: 1 })) > 0;
+  if (!repeat) {
+    // A full thread keeps the newest: something older than all of them would be dropped again at once.
+    if (thread.messageCount >= MAX_STORED_MESSAGES && message.date) {
+      const oldest = await c.threadMessages.findOne(mine, { sort: { date: 1, _id: 1 }, projection: { date: 1 } });
+      if (oldest?.date && message.date < oldest.date) return false;
+    }
+    try {
+      await c.threadMessages.insertOne(message);
+    } catch (err) {
+      if (!(err instanceof MongoServerError && err.code === 11000)) throw err;
+      repeat = true;
+    }
+  }
+
+  const stored = await c.threadMessages.countDocuments(mine);
+  if (repeat && thread.messageCount >= Math.min(stored, MAX_STORED_MESSAGES)) return false;
+  if (stored > MAX_STORED_MESSAGES) {
+    const drop = await c.threadMessages
+      .find(mine, { sort: { date: 1, _id: 1 }, limit: stored - MAX_STORED_MESSAGES, projection: { _id: 1 } })
+      .toArray();
+    await c.threadMessages.deleteMany({ ...mine, _id: { $in: drop.map((d) => d._id) } });
+  }
+
+  // An id another thread of the mailbox holds stays with that thread (the index is unique).
+  const taken = new Set(
+    (await c.threads.find({ userId, mailboxId, _id: { $ne: threadId }, knownMessageIds: { $in: ids } }, { projection: { knownMessageIds: 1 } }).toArray())
+      .flatMap((t) => t.knownMessageIds),
+  );
+  const room = Math.max(0, MAX_STORED_IDS - thread.knownMessageIds.length);
+  const fresh = ids.filter((id) => !taken.has(id) && !thread.knownMessageIds.includes(id)).slice(0, room);
+
+  const write = (newIds: string[]) =>
+    c.threads.updateOne(
+      { _id: threadId, userId, status: 'active' },
+      {
+        $set: {
+          messageCount: Math.min(stored, MAX_STORED_MESSAGES),
+          unread: true,
+          updatedAt: new Date(),
+          participants: mergeParticipants(thread.participants, [...message.from, ...message.to, ...message.cc]),
+        },
+        $max: { lastActivityAt: message.date ?? new Date() },
+        ...(newIds.length > 0 ? { $addToSet: { knownMessageIds: { $each: newIds } } } : {}),
+      },
+    );
+  let res;
+  try {
+    res = await write(fresh);
+  } catch (err) {
+    if (!(err instanceof MongoServerError && err.code === 11000)) throw err;
+    res = await write([]); // another thread took one of the ids in the meantime
+  }
+  if (res.matchedCount > 0) return true;
+  // Untracked, paused or its mailbox removed meanwhile: don't leave the message behind.
+  await c.threadMessages.deleteOne({ _id: message._id, userId });
+  return false;
 }

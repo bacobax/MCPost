@@ -7,7 +7,7 @@
  * checked against the provider.
  *
  * The SPEC interface's `threadIdFor` is the `nativeThreads` flag (the id itself is read by
- * src/services/thread-source.ts). `watchFolders` arrives with the watcher (step 9).
+ * src/services/thread-source.ts), and `watchFolders` is the function below.
  */
 
 export const PROVIDER_IDS = ['gmail', 'aruba'] as const;
@@ -54,6 +54,15 @@ export const PROVIDERS: Readonly<Record<ProviderId, MailProvider>> = {
     normalizePassword: (password) => password,
   },
 };
+
+/**
+ * The folders the watcher reads (SPEC §6.4), in reading order. The last one is watched with IDLE; the
+ * others are polled. Sent comes before INBOX: a reply may reference only a message just sent.
+ */
+export function watchFolders(provider: MailProvider, found: { all: string | null; sent: string | null }): string[] {
+  if (provider.nativeThreads && found.all) return [found.all];
+  return found.sent ? [found.sent, 'INBOX'] : ['INBOX'];
+}
 
 export function getProvider(id: ProviderId): MailProvider {
   return PROVIDERS[id];

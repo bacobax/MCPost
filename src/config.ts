@@ -33,6 +33,11 @@ const envSchema = z.object({
   /** How long to wait for MongoDB before giving up (startup and each health check). */
   MONGODB_TIMEOUT_MS: z.coerce.number().int().min(100).max(60_000).default(5000),
 
+  /** false = no IMAP connections are held: tracked threads stop growing (SPEC §6.4). */
+  WATCHER_ENABLED: z.stringbool().default(true),
+  /** How often the folders IDLE doesn't cover (Sent, outside Gmail) are read, in seconds. */
+  WATCH_POLL_SECONDS: z.coerce.number().int().min(30).max(3600).default(300),
+
   /** Rate limits (SPEC §9): requests per client IP per window. */
   RATE_LIMIT_AUTH_MAX: z.coerce.number().int().min(1).default(10),
   RATE_LIMIT_ADMIN_MAX: z.coerce.number().int().min(1).default(30),
@@ -71,6 +76,12 @@ export interface AppConfig {
   adminRoutesEnabled: boolean;
   mongodbUri: string;
   mongodbTimeoutMs: number;
+  watcher: {
+    enabled: boolean;
+    pollSeconds: number;
+    /** First wait after a lost connection; it doubles up to five minutes. */
+    retryMs: number;
+  };
   rateLimit: {
     authMax: number;
     adminMax: number;
@@ -103,6 +114,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     adminRoutesEnabled: e.ADMIN_ROUTES_ENABLED,
     mongodbUri: e.MONGODB_URI,
     mongodbTimeoutMs: e.MONGODB_TIMEOUT_MS,
+    watcher: { enabled: e.WATCHER_ENABLED, pollSeconds: e.WATCH_POLL_SECONDS, retryMs: 2000 },
     rateLimit: {
       authMax: e.RATE_LIMIT_AUTH_MAX,
       adminMax: e.RATE_LIMIT_ADMIN_MAX,

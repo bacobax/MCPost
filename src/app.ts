@@ -20,6 +20,9 @@ import { imapMailWriter, type MailWriter } from './services/mail-writer.js';
 import { createDraftService } from './services/drafts.js';
 import { imapThreadSource, type ThreadSource } from './services/thread-source.js';
 import { createThreadService } from './services/threads.js';
+import { createWatcher } from './services/watcher.js';
+import { imapWatchSource, type WatchSource } from './services/watch-source.js';
+import { createEventBus } from './lib/events.js';
 
 export interface BuildAppOptions {
   /** false = no logging (tests). */
@@ -32,6 +35,8 @@ export interface BuildAppOptions {
   mailWriter?: MailWriter;
   /** The IMAP lookups behind thread tracking (SPEC §6). Tests pass a fake, so no socket is opened. */
   threadSource?: ThreadSource;
+  /** The long-lived IMAP connections of the watcher (SPEC §6.4). Tests pass a fake. */
+  watchSource?: WatchSource;
 }
 
 /**
@@ -83,7 +88,18 @@ export async function buildApp(config: AppConfig, opts: BuildAppOptions = {}): P
     createDraftService(app.mongo.db, app.mailboxService, opts.mailReader ?? imapMailReader, opts.mailWriter ?? imapMailWriter, app.log),
   );
 
-  app.decorate('threadService', createThreadService(app.mongo.db, app.mailboxService, opts.threadSource ?? imapThreadSource, app.log));
+  app.decorate('events', createEventBus());
+  app.decorate(
+    'watcher',
+    createWatcher(app.mongo.db, app.mailboxService, opts.watchSource ?? imapWatchSource, app.events, app.log, config.watcher),
+  );
+  app.decorate(
+    'threadService',
+    createThreadService(app.mongo.db, app.mailboxService, opts.threadSource ?? imapThreadSource, app.watcher, app.log),
+  );
+  app.addHook('onReady', () => app.watcher.start());
+  // Before onClose, where the database connection goes: a scan in progress must finish first.
+  app.addHook('preClose', () => app.watcher.stop());
 
   // Filled in by the auth guard of each route group; null until then. Declared once, at the root,
   // so every plugin shares the same request shape.

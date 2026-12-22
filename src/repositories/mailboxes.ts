@@ -13,7 +13,7 @@ export interface MailboxView {
   address: string;
   label: string | null;
   createdAt: string;
-  /** true while the watcher follows this mailbox. Always false until the watcher exists (step 9). */
+  /** true while the watcher holds a connection for this mailbox (set by the route). */
   watching: boolean;
 }
 
@@ -28,7 +28,7 @@ export function toMailboxView(doc: ViewDoc): MailboxView {
     address: doc.address,
     label: doc.label,
     createdAt: doc.createdAt.toISOString(),
-    watching: false, // TODO(step 9): true when the watcher holds a connection for this mailbox
+    watching: false,
   };
 }
 
@@ -65,7 +65,7 @@ export async function findMailboxSecret(
 /**
  * Removes a mailbox and its stored credentials. Returns false if the user has no such mailbox.
  * Its drafts go too (local copies only: the provider's own \Drafts folder is left alone). Its tracked threads and their messages go too.
- * TODO(step 9): stop its watcher.
+ * The watcher's cursors go too; the caller stops the watcher itself.
  */
 export async function deleteMailbox(db: Db, userId: ObjectId, id: ObjectId): Promise<boolean> {
   const c = collections(db);
@@ -74,5 +74,6 @@ export async function deleteMailbox(db: Db, userId: ObjectId, id: ObjectId): Pro
   await c.drafts.deleteMany({ userId, mailboxId: id });
   await c.threads.deleteMany({ userId, mailboxId: id });
   await c.threadMessages.deleteMany({ userId, mailboxId: id });
+  await c.watchState.deleteMany({ userId, mailboxId: id });
   return true;
 }

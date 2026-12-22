@@ -9,7 +9,7 @@ import { MESSAGE_ID } from '../../services/threads.js';
  * Tracked threads — SPEC §6. Auth: API token (guard in ./index.ts). The logic is in src/services/threads.ts.
  *
  * A thread is a whole conversation. The user flags one message (first or any reply); the server
- * backfills the conversation. The watcher (step 9) will add new messages as they arrive.
+ * backfills the conversation. The watcher (src/services/watcher.ts) adds new messages as they arrive.
  * Matching: Message-ID / In-Reply-To / References, plus X-GM-THRID on Gmail. Never by subject.
  * Thread summary shape: { id, mailboxId, subject, participants, status: 'active' | 'paused',
  *                         unread, messageCount, lastActivityAt }
@@ -84,7 +84,7 @@ export const threadRoutes: FastifyPluginAsyncZod = async (app) => {
    * POST /threads — start tracking the conversation a message belongs to.  §6.2
    * Body: { mailboxId, messageId }   messageId = the RFC 5322 Message-ID header, e.g. "<abc@x>"
    * Backfills earlier messages AND replies (References / In-Reply-To search over INBOX + Sent, or \All
-   * and X-GM-THRID on Gmail). Rate-limited per user. (Starting the watcher comes with step 9.)
+   * and X-GM-THRID on Gmail). Rate-limited per user. Starts the mailbox watcher.
    * 201: ThreadSummary. Already tracked → 200 with the existing thread, unchanged.
    * Errors: unknown mailbox or message → 404 (also a mailbox removed meanwhile); 422 / 502 as when reading mail. Nothing is stored then.
    */

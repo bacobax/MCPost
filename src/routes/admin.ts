@@ -99,8 +99,8 @@ export const adminRoutes: FastifyPluginAsyncZod = async (app) => {
   /**
    * PATCH /admin/users/:id — enable or disable a user.  §1.2
    * Body: { disabled: boolean }
-   * Disabling revokes all of the user's sessions and API tokens (and, from step 9, stops their
-   * mailbox watchers). Re-enabling doesn't restore them: the user logs in again.
+   * Disabling revokes all of the user's sessions and API tokens and stops their mailbox
+   * watchers. Re-enabling doesn't restore them: the user logs in again.
    * 200: { id, username, disabled, createdAt }. Unknown → 404.
    */
   app.patch(
@@ -115,6 +115,7 @@ export const adminRoutes: FastifyPluginAsyncZod = async (app) => {
     async (request) => {
       const user = await setUserDisabled(app.mongo.db, toObjectId(request.params.id), request.body.disabled);
       if (!user) throw new AppError(404, 'not_found', 'User not found');
+      await app.watcher.syncUser(toObjectId(user.id));
       request.log.info({ userId: user.id, disabled: user.disabled }, 'user updated');
       return user;
     },

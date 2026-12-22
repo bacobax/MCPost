@@ -2,10 +2,16 @@ import type { FastifyBaseLogger } from 'fastify';
 import { ObjectId, type Db } from 'mongodb';
 import type { ThreadDoc, ThreadMessageDoc } from '../db/collections.js';
 import { AppError } from '../lib/errors.js';
-import { getProvider } from '../providers/index.js';
+import { getProvider, watchFolders } from '../providers/index.js';
+import { listCursors, rewind } from '../repositories/watch-state.js';
+import type { FolderCursor } from '../db/collections.js';
 import {
   deleteThread,
+  clearResumeFrom,
   findThreadByIds,
+  findThreadWatch,
+  mergeParticipants,
+  setResumeFrom,
   findThreadWithMessages,
   insertThread,
   listThreads,
@@ -17,6 +23,7 @@ import {
 } from '../repositories/threads.js';
 import type { MailboxService } from './mailboxes.js';
 import type { ThreadHeader, ThreadSession, ThreadSource } from './thread-source.js';
+import type { Watcher } from './watcher.js';
 
 /**
  * Tracked threads — SPEC §6.1 to §6.3, §6.5. A conversation is found by Message-ID, In-Reply-To and
@@ -38,7 +45,6 @@ export const MESSAGE_ID = /^<[^<>\s"\\]{1,500}>$/;
 export const MAX_THREAD_MESSAGES = 200;
 const MAX_KNOWN_IDS = 500;
 const MAX_ROUNDS = 10;
-const MAX_PARTICIPANTS = 100;
 
 const idsOf = (h: ThreadHeader) => [h.messageId, h.inReplyTo, ...h.references].filter((v): v is string => v !== null && MESSAGE_ID.test(v));
 
@@ -157,6 +163,7 @@ export function createThreadService(
   db: Db,
   mailboxes: MailboxService,
   source: ThreadSource,
+  watcher: Watcher,
   log: FastifyBaseLogger,
 ): ThreadService {
   const notFound = () => new AppError(404, 'not_found', 'Thread not found');
@@ -167,13 +174,24 @@ export function createThreadService(
       if (!creds) throw new AppError(404, 'not_found', 'Mailbox not found');
       // Before any connection: a conversation that is already tracked costs no IMAP login.
       const tracked = await findThreadByIds(db, userId, mailboxId, { messageIds: [messageId] });
-      if (tracked) return { thread: tracked, created: false };
+      if (tracked) {
+        await watcher.sync(userId, mailboxId);
+        return { thread: tracked, created: false };
+      }
 
       const provider = getProvider(creds.provider);
       const access = { provider, address: creds.address, password: creds.password };
 
+      // Where each watched folder ends BEFORE the search: the watcher reads on from there, so nothing
+      // that arrives while the conversation is being fetched is missed.
+      const baseline: FolderCursor[] = [];
       const loaded = await source.open(access, async (session) => {
-        const { all, sent } = await session.folders();
+        const found = await session.folders();
+        const { all, sent } = found;
+        for (const folder of watchFolders(provider, found)) {
+          const { uidValidity, uidNext } = await session.state(folder);
+          baseline.push({ folder, uidValidity, lastUid: uidNext - 1, scannedAt: new Date() });
+        }
         const native = provider.nativeThreads && all ? await nativeConversation(session, all, messageId) : null;
         const conversation = native ?? (await walkConversation(session, sent ? ['INBOX', sent] : ['INBOX'], messageId));
         if (!conversation) return null;
@@ -204,22 +222,17 @@ export function createThreadService(
 
       const { conversation, messages } = loaded;
       messages.sort((a, b) => (a.date?.getTime() ?? 0) - (b.date?.getTime() ?? 0));
-      const participants = new Map<string, string>();
-      for (const person of messages.flatMap((m) => [...m.from, ...m.to, ...m.cc])) {
-        const address = (/<([^<>]*)>\s*$/.exec(person)?.[1] ?? person).trim().toLowerCase();
-        if (address && !participants.has(address) && participants.size < MAX_PARTICIPANTS) participants.set(address, person);
-      }
       const now = new Date();
       const thread: ThreadDoc = {
         _id: new ObjectId(),
         userId,
         mailboxId,
         subject: messages[0]?.subject ?? '',
-        participants: [...participants.values()],
+        participants: mergeParticipants([], messages.flatMap((m) => [...m.from, ...m.to, ...m.cc])),
         gmThreadId: conversation.gmThreadId,
         knownMessageIds: conversation.knownIds,
         status: 'active',
-        unread: false, // the user has just flagged it; new mail (the watcher, step 9) marks it unread
+        unread: false, // the user has just flagged it; new mail (the watcher) marks it unread
         messageCount: messages.length,
         lastActivityAt: messages.at(-1)?.date ?? now,
         createdAt: now,
@@ -236,7 +249,8 @@ export function createThreadService(
         return { thread: winner, created: false };
       }
       log.info({ userId: userId.toHexString(), threadId: thread._id.toHexString(), messages: docs.length }, 'thread tracked');
-      // TODO(step 9): make sure the mailbox watcher is running.
+      await rewind(db, userId, mailboxId, baseline);
+      await watcher.sync(userId, mailboxId);
       return { thread: toThreadSummary(thread), created: true };
     },
 
@@ -249,15 +263,27 @@ export function createThreadService(
     },
 
     async update(userId, id, set) {
+      const before = await findThreadWatch(db, userId, id);
+      if (!before) throw notFound();
+      // Read before pausing: what arrives from here on is read again when the thread is resumed.
+      if (set.status === 'paused' && before.status === 'active') {
+        const cursors = await listCursors(db, userId, before.mailboxId);
+        await setResumeFrom(db, userId, id, cursors.map(({ folder, uidValidity, lastUid, scannedAt }) => ({ folder, uidValidity, lastUid, scannedAt })));
+      }
       const thread = await updateThread(db, userId, id, set);
       if (!thread) throw notFound();
-      // TODO(step 9): pausing or resuming stops or starts the mailbox watcher.
+      if (set.status === 'active' && before.resumeFrom) {
+        await rewind(db, userId, before.mailboxId, before.resumeFrom);
+        await clearResumeFrom(db, userId, id);
+      }
+      if (set.status !== undefined) await watcher.sync(userId, before.mailboxId);
       return thread;
     },
 
     async remove(userId, id) {
-      if (!(await deleteThread(db, userId, id))) throw notFound();
-      // TODO(step 9): stop the watcher when no active thread is left on that mailbox.
+      const before = await findThreadWatch(db, userId, id);
+      if (!before || !(await deleteThread(db, userId, id))) throw notFound();
+      await watcher.sync(userId, before.mailboxId);
     },
   };
 }

@@ -46,6 +46,9 @@ describe('threads', () => {
     async folders() {
       return folders;
     },
+    async state() {
+      return { uidValidity: '1', uidNext: 1000 };
+    },
     async searchByMessageId(folder, id) {
       return mails.filter((m) => m.folder === folder && m.id?.includes(id)).map((m) => m.uid);
     },

@@ -1,7 +1,7 @@
 # MCPost build steps
 
 The order is fixed in [CLAUDE.md](CLAUDE.md). [SPEC.md](SPEC.md) is the source of truth for what each step must do.
-Last updated after step 8 (428 Vitest tests).
+Last updated after step 9 (448 Vitest tests).
 
 | Step | What | Status | Commit |
 |---|---|---|---|
@@ -15,7 +15,7 @@ Last updated after step 8 (428 Vitest tests).
 | 7 | Drafts and sending | done | |
 
 | 8 | Threads | done | |
-| 9 | Watcher | todo | |
+| 9 | Watcher | done | |
 | 10 | MCP | todo | |
 
 ## Done
@@ -70,18 +70,14 @@ Fastify app and `buildApp`, MongoDB connection (the server won't start if it can
 - `GET /threads` (filters, `updatedSince`), `GET /threads/:id`, `PATCH` (pause, resume, mark read), `DELETE`. Removing a mailbox removes its threads.
 - `src/services/threads.ts` (what belongs together), `src/services/thread-source.ts` (IMAP, injectable as `threadSource`), `src/repositories/threads.ts`.
 - Tests use a fake source and a stand-in IMAP client. The real IMAP path is only checked by hand (Bruno Track thread with `trackMessageId`).
-- Left for step 9: starting and stopping the watcher (TODOs in `threads.ts`), and adding new messages to a thread.
-
-## Next: step 9, watcher (SPEC §6.4, §7)
-
-## After that
 
 ### Step 9: watcher (SPEC §6.4, §7)
-- One IMAP IDLE connection per mailbox with an active thread, restarted before 29 minutes, reconnecting with backoff, with `UID` and `UIDVALIDITY` saved. Sent is polled where IDLE can't cover it.
-- Emits `thread.message_added` on an in-process bus. No outside notifications in v1.
-- Disabling a user must stop their watchers (there is a TODO in `setUserDisabled`).
+- One worker per mailbox with an active thread: IMAP IDLE on the inbox (`\All` on Gmail), Sent read on each wake and every `WATCH_POLL_SECONDS`, cursors in `watchState`, reconnect with backoff.
+- New mail is matched by ids and Gmail thread id, added once, marks the thread unread and emits `thread.message_added` (no listeners yet).
+- `src/services/watcher.ts`, `src/services/watch-source.ts`, `src/repositories/watch-state.ts`, `src/lib/events.ts`. Pause, untrack, mailbox removal and user disable stop it.
+- Tests use a fake source and a stand-in IMAP client. It has not been run against Gmail or Aruba: check by hand (track a thread, reply to it, then `GET /threads/:id`).
 
-### Step 10: MCP (SPEC §8)
+## Next: step 10, MCP (SPEC §8)
 - `POST /mcp` on Streamable HTTP with `@modelcontextprotocol/sdk`, user API token only, scope checked per tool.
 - Tools: `list_mailboxes`, `list_messages`, `get_message`, the four draft tools, `track_thread`, `untrack_thread`, `list_threads`, `get_thread`.
 - No send tool, no mailbox registration, no token or admin tools. Email content in tool results is marked as untrusted data (SPEC §8.1).

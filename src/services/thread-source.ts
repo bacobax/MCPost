@@ -33,6 +33,8 @@ export interface ThreadContent {
 export interface ThreadSession {
   /** Folders found through SPECIAL-USE (SPEC §2); null = the mailbox has none. */
   folders(): Promise<{ all: string | null; sent: string | null }>;
+  /** UIDVALIDITY and the uid the next message will get. */
+  state(folder: string): Promise<{ uidValidity: string; uidNext: number }>;
   /** Uids whose Message-ID contains the id (a substring match). */
   searchByMessageId(folder: string, messageId: string): Promise<number[]>;
   /** Uids whose Message-ID, In-Reply-To or References contains any of the ids (a substring match). */
@@ -52,7 +54,7 @@ const MAX_TEXT_CHARS = 50_000;
 /** Ids per SEARCH command: each becomes three OR terms. */
 const SEARCH_BATCH = 10;
 
-async function inFolder<T>(client: ImapFlow, folder: string, fn: () => Promise<T>): Promise<T> {
+export async function inFolder<T>(client: ImapFlow, folder: string, fn: () => Promise<T>): Promise<T> {
   const lock = await client.getMailboxLock(folder, { readOnly: true });
   try {
     return await fn();
@@ -62,7 +64,7 @@ async function inFolder<T>(client: ImapFlow, folder: string, fn: () => Promise<T
 }
 
 /** imapflow answers false when the server refuses a SEARCH: that must not look like "no messages". */
-async function search(client: ImapFlow, query: Parameters<ImapFlow['search']>[0]): Promise<number[]> {
+export async function search(client: ImapFlow, query: Parameters<ImapFlow['search']>[0]): Promise<number[]> {
   const found = await client.search(query, { uid: true });
   if (!found) throw new AppError(502, 'mail_server_unreachable', 'The IMAP server did not answer a search', { protocol: 'imap' });
   return found;
@@ -74,6 +76,14 @@ export function sessionFor(client: ImapFlow): ThreadSession {
   return {
     async folders() {
       return { all: await findSpecialFolder(client, '\\All'), sent: await findSpecialFolder(client, '\\Sent') };
+    },
+
+    async state(folder) {
+      const s = await client.status(folder, { uidNext: true, uidValidity: true });
+      if (!s || s.uidNext === undefined || s.uidValidity === undefined) {
+        throw new AppError(502, 'mail_server_unreachable', 'The IMAP server did not describe a folder', { protocol: 'imap' });
+      }
+      return { uidValidity: String(s.uidValidity), uidNext: s.uidNext };
     },
 
     searchByMessageId: (folder, messageId) => inFolder(client, folder, () => search(client, { header: { 'message-id': messageId } })),
