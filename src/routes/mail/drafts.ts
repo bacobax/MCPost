@@ -94,6 +94,7 @@ export const draftRoutes: FastifyPluginAsyncZod = async (app) => {
   /**
    * PATCH /drafts/:id — edit a draft.  §5
    * Body: any of { to, cc, bcc, subject, text } (at least one)
+   * The edited draft keeps at most 50 recipients in all, else 400 validation_failed.
    * If saved to the provider, the old copy in \Drafts is replaced (APPEND new, delete old UID).
    * Sent drafts, or one being sent, can't be edited → 409 draft_not_editable.
    * 200: Draft

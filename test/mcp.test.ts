@@ -273,6 +273,14 @@ describe('mcp', () => {
     expect(await c.drafts.countDocuments()).toBe(0);
   });
 
+  it('update_draft cannot push a draft past the recipient limit', async () => {
+    const t = await setup();
+    const to = Array.from({ length: 50 }, (_, i) => `a${i}@x.test`);
+    const { id } = trusted(await call(t.client, 'create_draft', draft(t.box, { to })));
+    expect((await call(t.client, 'update_draft', { draftId: id, cc: ['eve@x.test'] })).isError).toBe(true);
+    expect((await c.drafts.findOne({}))?.cc).toEqual([]);
+  });
+
   it('threads: track, list, read and untrack', async () => {
     const t = await setup();
     const tracked = await call(t.client, 'track_thread', { mailboxId: t.box, messageId: '<m7@x>' });

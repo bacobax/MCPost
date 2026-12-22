@@ -264,6 +264,23 @@ describe('drafts', () => {
       }
     });
 
+    it('the 50-recipient limit holds across edits: 400, and the draft and its copy stay as they were', async () => {
+      const u = await user('kim');
+      const box = await mailbox(u.headers);
+      const many = (p: string, n: number) => Array.from({ length: n }, (_, i) => `${p}${i}@example.test`);
+      const d = (await create(u.headers, box.id, body({ to: many('t', 50), saveToProvider: true }))).json();
+      log.length = 0;
+      for (const p of [{ cc: ['c@example.test'] }, { bcc: ['b@example.test'] }]) {
+        const res = await call(u.headers, 'PATCH', `/drafts/${d.id}`, p);
+        expect(res.statusCode).toBe(400);
+        expect(res.json().error).toBe('validation_failed');
+      }
+      expect(log).toEqual([]);
+      expect((await call(u.headers, 'GET', `/drafts/${d.id}`)).json()).toMatchObject({ cc: [], bcc: [] });
+      // Moving recipients between fields in one edit is fine: the result is what counts.
+      expect((await call(u.headers, 'PATCH', `/drafts/${d.id}`, { to: many('t', 49), cc: ['c@example.test'] })).statusCode).toBe(200);
+    });
+
     it('delete removes the draft and its provider copy; a provider failure still deletes it here', async () => {
       const u = await user('ivy');
       const box = await mailbox(u.headers);

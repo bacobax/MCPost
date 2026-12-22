@@ -3,6 +3,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import { MongoServerError, ObjectId, type Db } from 'mongodb';
 import type { DraftDoc } from '../db/collections.js';
 import { AppError } from '../lib/errors.js';
+import { tooManyRecipients, withinRecipients } from '../lib/mail-input.js';
 import { renderDraft, renderForSend, type RenderInput } from '../lib/draft-render.js';
 import { getProvider } from '../providers/index.js';
 import {
@@ -186,6 +187,10 @@ export function createDraftService(
         text: patch.text ?? doc.text,
         updatedAt: new Date(),
       };
+      // The limit is on the draft that results, not on the fields of this edit.
+      if ((patch.to || patch.cc || patch.bcc) && !withinRecipients(next)) {
+        throw new AppError(400, 'validation_failed', tooManyRecipients.message);
+      }
       const content: DraftContent = { to: next.to, cc: next.cc, bcc: next.bcc, subject: next.subject, text: next.text };
 
       // Provider first: APPEND the new copy and delete the old one. A failure here leaves the draft as it was.
