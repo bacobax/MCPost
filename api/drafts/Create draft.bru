@@ -5,30 +5,47 @@ meta {
 }
 
 post {
-  url: {{baseUrl}}/mailboxes/{{mailboxId}}/drafts
+  url: {{baseUrl}}/mailboxes/6b296385b52c7e7458708b31/drafts
   body: json
   auth: inherit
 }
 
 body:json {
   {
-    "to": [
-      "someone@example.com"
-    ],
+    "to": ["bacobas@gmail.com"],
     "subject": "Hello",
     "text": "Draft body",
     "saveToProvider": false
   }
 }
 
+script:pre-request {
+  // Needs a REAL mailbox: only runs after Mailboxes / Register mailbox saved a real id (README, Trying Gmail and Aruba).
+  if (!/^[a-f0-9]{24}$/.test(bru.getVar("mailboxId") || "")) {
+    bru.runner.skipRequest();
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 201) {
+    bru.setVar("draftId", res.getBody().id);
+  }
+}
+
 tests {
-  test("501 until implemented (SPEC §5)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("returns 201", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+  test("is rendered as ready-to-copy text", function () {
+    expect(res.getBody().rendered).to.contain("Subject: Hello");
+    expect(res.getBody().status).to.equal("draft");
   });
 }
 
 docs {
   POST /mailboxes/:mailboxId/drafts — SPEC §5
-
-  Always returned as ready-to-copy text (`rendered`). saveToProvider → IMAP APPEND to \Drafts.
+  
+  Manual: skipped unless a real mailbox was registered. Scope drafts:write. Returned as ready-to-copy text (`rendered`).
+  Set "saveToProvider": true to also IMAP APPEND it to the provider's Drafts folder (it then shows up in webmail).
+  Saves `draftId`.
 }

@@ -11,13 +11,16 @@ get {
 }
 
 tests {
-  test("501 until implemented (SPEC §5)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("has items", function () {
+    expect(res.getBody().items).to.be.an("array");
   });
 }
 
 docs {
   GET /drafts — SPEC §5
 
-  200 { items }.
+  Newest first. Query: mailboxId, status (draft | sent). Needs no mailbox, so it always runs.
 }

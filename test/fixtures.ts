@@ -33,12 +33,12 @@ export const ROUTES: Array<[method: string, url: string, spec: string, guard: Gu
   ['GET', '/mailboxes/0123456789abcdef01234567/messages/latest', '§4', 'apiToken', false],
   ['GET', '/mailboxes/0123456789abcdef01234567/messages/42', '§4', 'apiToken', false],
   // drafts — §5
-  ['POST', '/mailboxes/mbx1/drafts', '§5', 'apiToken', true],
-  ['GET', '/drafts', '§5', 'apiToken', true],
-  ['GET', '/drafts/drf1', '§5', 'apiToken', true],
-  ['PATCH', '/drafts/drf1', '§5', 'apiToken', true],
-  ['DELETE', '/drafts/drf1', '§5', 'apiToken', true],
-  ['POST', '/drafts/drf1/send', '§5', 'apiToken', true],
+  ['POST', '/mailboxes/0123456789abcdef01234567/drafts', '§5', 'apiToken', false],
+  ['GET', '/drafts', '§5', 'apiToken', false],
+  ['GET', '/drafts/0123456789abcdef01234567', '§5', 'apiToken', false],
+  ['PATCH', '/drafts/0123456789abcdef01234567', '§5', 'apiToken', false],
+  ['DELETE', '/drafts/0123456789abcdef01234567', '§5', 'apiToken', false],
+  ['POST', '/drafts/0123456789abcdef01234567/send', '§5', 'apiToken', false],
   // threads — §6
   ['GET', '/threads', '§6.5', 'apiToken', true],
   ['POST', '/threads', '§6.2', 'apiToken', true],

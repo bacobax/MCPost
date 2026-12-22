@@ -4,6 +4,7 @@ import type { Scope } from './auth/scopes.js';
 import type { AuthService } from './services/auth.js';
 import type { MailboxService } from './services/mailboxes.js';
 import type { MessageService } from './services/messages.js';
+import type { DraftService } from './services/drafts.js';
 
 /** The authenticated user of a request, set by the auth guard of the route group. */
 export interface AuthUser {
@@ -23,6 +24,8 @@ declare module 'fastify' {
     mailboxService: MailboxService;
     /** Reading mail (src/services/messages.ts). */
     messageService: MessageService;
+    /** Drafts and sending (src/services/drafts.ts). */
+    draftService: DraftService;
   }
 
   interface FastifyRequest {

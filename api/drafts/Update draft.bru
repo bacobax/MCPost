@@ -16,14 +16,24 @@ body:json {
   }
 }
 
+script:pre-request {
+  // Only runs after Create draft saved a real draft id in this session.
+  if (!/^[a-f0-9]{24}$/.test(bru.getVar("draftId") || "")) {
+    bru.runner.skipRequest();
+  }
+}
+
 tests {
-  test("501 until implemented (SPEC §5)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("is edited", function () {
+    expect(res.getBody().subject).to.equal("Hello (edited)");
   });
 }
 
 docs {
   PATCH /drafts/:draftId — SPEC §5
 
-  Replaces the provider copy if saved there. Sent → 409.
+  Manual: skipped unless Create draft ran. Replaces the provider copy if saved there. Sent → 409 draft_not_editable.
 }

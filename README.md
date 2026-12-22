@@ -2,7 +2,7 @@
 
 A multi-user email server built with Fastify. It reads mail over IMAP, writes drafts, and tracks conversation threads. It has a REST API and an MCP endpoint for LLMs. The full design is in [SPEC.md](SPEC.md).
 
-**Status: step 6 of the build order.** Every route exists; the ones not built yet answer `501` and have their specification written as a comment above them in `src/routes/`. Working so far: the database connection, `GET /health`, rate limiting, the shared error format (SPEC §9), the admin token check, the admin routes for invites and users (SPEC §1.2), registration, login, refresh and logout (SPEC §1.2, §1.3), the account routes: profile, password change and API token management (SPEC §1.3, §1.4), the API token check for mail routes (SPEC §1.4), and mailboxes for **Gmail** and **Aruba** (SPEC §2, §3). Reading mail (`GET /messages`, `/mailboxes/:id/messages…`, SPEC §4) works too. Drafts, threads and MCP are still stubs.
+**Status: step 7 of the build order.** Every route exists; the ones not built yet answer `501` and have their specification written as a comment above them in `src/routes/`. Working so far: the database connection, `GET /health`, rate limiting, the shared error format (SPEC §9), the admin token check, the admin routes for invites and users (SPEC §1.2), registration, login, refresh and logout (SPEC §1.2, §1.3), the account routes: profile, password change and API token management (SPEC §1.3, §1.4), the API token check for mail routes (SPEC §1.4), and mailboxes for **Gmail** and **Aruba** (SPEC §2, §3). Reading mail (`GET /messages`, `/mailboxes/:id/messages…`, SPEC §4) works too. Drafts and sending (SPEC §5) work too. Threads and MCP are still stubs.
 
 ## Setup
 

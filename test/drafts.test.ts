@@ -1,0 +1,354 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import { ObjectId } from 'mongodb';
+import { collections, type ProviderCopy } from '../src/db/collections.js';
+import { AppError } from '../src/lib/errors.js';
+import type { MailReader } from '../src/services/mail-reader.js';
+import type { MailWriter } from '../src/services/mail-writer.js';
+import { bearer, buildTestApp, closeTestApp, seedApiToken, seedUser } from './helpers.js';
+
+/** Drafts and sending — SPEC §5. The provider (IMAP APPEND, SMTP) is a fake: no socket is opened. */
+
+describe('drafts', () => {
+  let app: FastifyInstance;
+  let c: ReturnType<typeof collections>;
+  let nextUid = 100;
+  const log: string[] = [];
+  const sent: Array<{ raw: string; envelopeTo: string[]; address: string }> = [];
+  const saved: Array<{ raw: string; replace: ProviderCopy | null }> = [];
+  let failSave = false;
+  let failSend: AppError | null = null;
+  let sendDelay = 0;
+  let chain: string[] | null = null;
+
+  const reader: MailReader = {
+    async list() { return []; },
+    async get() { return null; },
+    async findByMessageId() { return chain ? { references: chain } : null; },
+  };
+  const writer: MailWriter = {
+    async saveDraft(_a, raw, replace) {
+      if (failSave) throw new AppError(502, 'mail_server_unreachable', 'down', { protocol: 'imap' });
+      saved.push({ raw: raw.toString('utf8'), replace });
+      log.push(replace ? `replace:${replace.uid}` : 'save');
+      return { folder: '[Gmail]/Drafts', uid: nextUid++, uidValidity: '1' };
+    },
+    async removeDraft(_a, copy) { log.push(`remove:${copy.uid}`); return true; },
+    async send(a, m) {
+      if (sendDelay) await new Promise((r) => setTimeout(r, sendDelay));
+      if (failSend) throw failSend;
+      sent.push({ raw: m.raw.toString('utf8'), envelopeTo: m.envelopeTo, address: a.address });
+      log.push('smtp');
+    },
+    async saveSent() { log.push('saveSent'); },
+  };
+
+  beforeAll(async () => {
+    app = await buildTestApp({}, { mailReader: reader, mailWriter: writer, mailVerifier: async () => {} });
+    await app.ready();
+    c = collections(app.mongo.db);
+  });
+  afterAll(() => closeTestApp(app));
+  beforeEach(async () => {
+    nextUid = 100; log.length = 0; sent.length = 0; saved.length = 0;
+    failSave = false; failSend = null; sendDelay = 0; chain = null;
+    await Promise.all([c.users.deleteMany({}), c.apiTokens.deleteMany({}), c.mailboxes.deleteMany({}), c.drafts.deleteMany({})]);
+  });
+
+  async function user(name: string, scopes: Parameters<typeof seedApiToken>[2] = ['drafts:write', 'mailboxes:write', 'mail:send']) {
+    const userId = await seedUser(app, name);
+    return { userId, headers: bearer((await seedApiToken(app, userId, scopes)).token) };
+  }
+  async function mailbox(h: Record<string, string>, provider: 'gmail' | 'aruba' = 'gmail', address = `${new ObjectId().toHexString().slice(-10)}@${provider === 'gmail' ? 'gmail.com' : 'aruba.it'}`) {
+    const r = await app.inject({ method: 'POST', url: '/mailboxes', headers: h, payload: { provider, address, appPassword: 'pw-secret-1' } });
+    expect(r.statusCode).toBe(201);
+    return { id: r.json().id as string, address };
+  }
+  const body = (o: object = {}) => ({ to: ['bob@example.test'], subject: 'Hi', text: 'Hello Bob', ...o });
+  const create = (h: Record<string, string>, id: string, payload: object) =>
+    app.inject({ method: 'POST', url: `/mailboxes/${id}/drafts`, headers: h, payload });
+  const call = (h: Record<string, string>, method: 'GET' | 'PATCH' | 'DELETE' | 'POST', url: string, payload?: object) =>
+    app.inject({ method, url, headers: h, ...(payload ? { payload } : {}) });
+
+  describe('scopes', () => {
+    it('drafts need drafts:write; send needs mail:send (the LLM preset can draft but never send)', async () => {
+      const noScope = await user('a', ['mail:read']);
+      const llm = await user('b', ['mail:read', 'drafts:write', 'threads:read', 'threads:write']);
+      const box = await mailbox((await user('c')).headers);
+      expect((await call(noScope.headers, 'GET', '/drafts')).statusCode).toBe(403);
+      expect((await create(noScope.headers, box.id, body())).statusCode).toBe(403);
+      expect((await call(llm.headers, 'GET', '/drafts')).statusCode).toBe(200);
+      const res = await call(llm.headers, 'POST', `/drafts/${new ObjectId().toHexString()}/send`);
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).toMatchObject({ error: 'insufficient_scope', scope: 'mail:send' });
+    });
+  });
+
+  describe('POST /mailboxes/:id/drafts', () => {
+    it('stores a draft, returns it rendered with the mailbox as From, and touches no provider', async () => {
+      const u = await user('alice');
+      const box = await mailbox(u.headers);
+      const res = await create(u.headers, box.id, body({ cc: ['cy@example.test'], bcc: ['hidden@example.test'] }));
+      expect(res.statusCode).toBe(201);
+      const d = res.json();
+      expect(d).toMatchObject({ mailboxId: box.id, to: ['bob@example.test'], cc: ['cy@example.test'], bcc: ['hidden@example.test'], subject: 'Hi', text: 'Hello Bob', savedToProvider: false, status: 'draft', inReplyTo: null, references: [] });
+      expect(d.rendered).toContain(`From: ${box.address}`);
+      expect(d.rendered).toContain('To: bob@example.test');
+      expect(d.rendered).toContain('Subject: Hi');
+      expect(d.rendered).toContain('Hello Bob');
+      expect(d.rendered).toMatch(/Message-ID: <[0-9a-f-]+@gmail\.com>/i);
+      expect(res.body).not.toContain('pw-secret-1');
+      expect(log).toEqual([]);
+    });
+
+    it('saveToProvider appends a \\Draft copy and remembers it', async () => {
+      const u = await user('bob');
+      const box = await mailbox(u.headers);
+      const d = (await create(u.headers, box.id, body({ saveToProvider: true }))).json();
+      expect(d.savedToProvider).toBe(true);
+      expect(log).toEqual(['save']);
+      expect(saved[0]?.raw).toContain('Subject: Hi');
+      expect((await c.drafts.findOne({}))?.providerCopy).toEqual({ folder: '[Gmail]/Drafts', uid: 100, uidValidity: '1' });
+    });
+
+    it('a provider failure stores nothing', async () => {
+      const u = await user('carol');
+      const box = await mailbox(u.headers);
+      failSave = true;
+      const res = await create(u.headers, box.id, body({ saveToProvider: true }));
+      expect(res.statusCode).toBe(502);
+      expect(await c.drafts.countDocuments()).toBe(0);
+    });
+
+    it('replyTo sets In-Reply-To and References (the original chain plus the message)', async () => {
+      const u = await user('dave');
+      const box = await mailbox(u.headers);
+      chain = ['<root@x.test>', '<mid@x.test>'];
+      const d = (await create(u.headers, box.id, body({ replyTo: { messageId: '<orig@x.test>' } }))).json();
+      expect(d.inReplyTo).toBe('<orig@x.test>');
+      expect(d.references).toEqual(['<root@x.test>', '<mid@x.test>', '<orig@x.test>']);
+      expect(d.rendered).toContain('In-Reply-To: <orig@x.test>');
+      expect(d.rendered).toContain('References: <root@x.test> <mid@x.test> <orig@x.test>');
+    });
+
+    it('replyTo to a message that is not found still threads on In-Reply-To', async () => {
+      const u = await user('erin');
+      const box = await mailbox(u.headers);
+      const d = (await create(u.headers, box.id, body({ replyTo: { messageId: '<gone@x.test>' } }))).json();
+      expect(d.references).toEqual(['<gone@x.test>']);
+    });
+
+    it('rejects anything that could add a header line or a hidden recipient: 400', async () => {
+      const u = await user('frank');
+      const box = await mailbox(u.headers);
+      const bad: object[] = [
+        body({ subject: 'Hi\r\nBcc: evil@example.test' }),
+        body({ subject: 'a\nb' }),
+        body({ to: ['bob@example.test\r\nBcc: evil@example.test'] }),
+        body({ to: ['Bob <bob@example.test>'] }),
+        body({ to: ['a@example.test,b@example.test'] }),
+        body({ to: [] }),
+        body({ to: undefined }),
+        body({ to: Array.from({ length: 51 }, (_, i) => `u${i}@example.test`) }),
+        body({ to: ['a@example.test'], cc: Array.from({ length: 30 }, (_, i) => `c${i}@example.test`), bcc: Array.from({ length: 30 }, (_, i) => `b${i}@example.test`) }),
+        body({ subject: 'x'.repeat(501) }),
+        body({ text: 'x'.repeat(200_001) }),
+        body({ replyTo: { messageId: 'no-brackets' } }),
+        body({ replyTo: { messageId: '<a b@x>' } }),
+        body({ extra: 1 }),
+        body({ saveToProvider: 'yes' }),
+      ];
+      for (const payload of bad) expect((await create(u.headers, box.id, payload)).statusCode, JSON.stringify(payload).slice(0, 80)).toBe(400);
+      expect(await c.drafts.countDocuments()).toBe(0);
+    });
+
+    it('another user’s mailbox and an unknown one are 404, with no provider call', async () => {
+      const alice = await user('alice2');
+      const mallory = await user('mallory');
+      const box = await mailbox(alice.headers);
+      expect((await create(mallory.headers, box.id, body({ saveToProvider: true }))).statusCode).toBe(404);
+      expect((await create(mallory.headers, new ObjectId().toHexString(), body())).statusCode).toBe(404);
+      expect(log).toEqual([]);
+    });
+  });
+
+  describe('list, get, patch, delete', () => {
+    it('list is newest first, filters by mailbox and status, and never shows another user’s drafts', async () => {
+      const alice = await user('alice3');
+      const mallory = await user('mallory2');
+      const b1 = await mailbox(alice.headers);
+      const b2 = await mailbox(alice.headers);
+      const d1 = (await create(alice.headers, b1.id, body({ subject: 'one' }))).json();
+      const d2 = (await create(alice.headers, b2.id, body({ subject: 'two' }))).json();
+      const all = (await call(alice.headers, 'GET', '/drafts')).json().items;
+      expect(all.map((d: { id: string }) => d.id)).toEqual([d2.id, d1.id]);
+      expect((await call(alice.headers, 'GET', `/drafts?mailboxId=${b1.id}`)).json().items.map((d: { id: string }) => d.id)).toEqual([d1.id]);
+      expect((await call(alice.headers, 'GET', '/drafts?status=sent')).json().items).toEqual([]);
+      expect((await call(alice.headers, 'GET', '/drafts?status=nope')).statusCode).toBe(400);
+      expect((await call(mallory.headers, 'GET', '/drafts')).json().items).toEqual([]);
+    });
+
+    it('another user’s draft is 404 on get, patch, delete and send', async () => {
+      const alice = await user('alice4');
+      const mallory = await user('mallory3');
+      const d = (await create(alice.headers, (await mailbox(alice.headers)).id, body({ saveToProvider: true }))).json();
+      log.length = 0;
+      expect((await call(mallory.headers, 'GET', `/drafts/${d.id}`)).statusCode).toBe(404);
+      expect((await call(mallory.headers, 'PATCH', `/drafts/${d.id}`, { subject: 'x' })).statusCode).toBe(404);
+      expect((await call(mallory.headers, 'DELETE', `/drafts/${d.id}`)).statusCode).toBe(404);
+      expect((await call(mallory.headers, 'POST', `/drafts/${d.id}/send`)).statusCode).toBe(404);
+      expect(log).toEqual([]);
+      expect(await c.drafts.countDocuments()).toBe(1);
+    });
+
+    it('patch changes only the sent fields; with a provider copy it APPENDs the new one and removes the old', async () => {
+      const u = await user('gina');
+      const box = await mailbox(u.headers);
+      const d = (await create(u.headers, box.id, body({ saveToProvider: true }))).json();
+      log.length = 0;
+      const res = await call(u.headers, 'PATCH', `/drafts/${d.id}`, { subject: 'New subject', cc: ['z@example.test'] });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ subject: 'New subject', cc: ['z@example.test'], to: ['bob@example.test'], text: 'Hello Bob', savedToProvider: true });
+      expect(res.json().rendered).toContain('Subject: New subject');
+      expect(log).toEqual(['replace:100']);
+      expect(saved.at(-1)?.replace).toMatchObject({ uid: 100 });
+      expect((await c.drafts.findOne({}))?.providerCopy?.uid).toBe(101);
+    });
+
+    it('a failing provider leaves the draft as it was; an empty or bad patch is 400', async () => {
+      const u = await user('hal');
+      const box = await mailbox(u.headers);
+      const d = (await create(u.headers, box.id, body({ saveToProvider: true }))).json();
+      failSave = true;
+      expect((await call(u.headers, 'PATCH', `/drafts/${d.id}`, { subject: 'X' })).statusCode).toBe(502);
+      expect((await call(u.headers, 'GET', `/drafts/${d.id}`)).json().subject).toBe('Hi');
+      failSave = false;
+      for (const p of [{}, { to: [] }, { subject: 'a\nb' }, { status: 'sent' }, { mailboxId: 'x' }]) {
+        expect((await call(u.headers, 'PATCH', `/drafts/${d.id}`, p)).statusCode).toBe(400);
+      }
+    });
+
+    it('delete removes the draft and its provider copy; a provider failure still deletes it here', async () => {
+      const u = await user('ivy');
+      const box = await mailbox(u.headers);
+      const d1 = (await create(u.headers, box.id, body({ saveToProvider: true }))).json();
+      log.length = 0;
+      expect((await call(u.headers, 'DELETE', `/drafts/${d1.id}`)).statusCode).toBe(204);
+      expect(log).toEqual(['remove:100']);
+      expect((await call(u.headers, 'GET', `/drafts/${d1.id}`)).statusCode).toBe(404);
+      expect((await call(u.headers, 'DELETE', `/drafts/${d1.id}`)).statusCode).toBe(404);
+    });
+
+    it('removing the mailbox deletes its drafts, and only its own', async () => {
+      const u = await user('jo');
+      const b1 = await mailbox(u.headers);
+      const b2 = await mailbox(u.headers);
+      await create(u.headers, b1.id, body());
+      const keep = (await create(u.headers, b2.id, body())).json();
+      expect((await call(u.headers, 'DELETE', `/mailboxes/${b1.id}`)).statusCode).toBe(204);
+      expect((await call(u.headers, 'GET', '/drafts')).json().items.map((d: { id: string }) => d.id)).toEqual([keep.id]);
+    });
+  });
+
+  describe('POST /drafts/:id/send', () => {
+    it('sends to to+cc+bcc in the envelope, hides Bcc in the message, and marks the draft sent', async () => {
+      const u = await user('kim');
+      const box = await mailbox(u.headers, 'gmail');
+      const d = (await create(u.headers, box.id, body({ cc: ['cy@example.test'], bcc: ['hidden@example.test'], saveToProvider: true }))).json();
+      log.length = 0;
+      const res = await call(u.headers, 'POST', `/drafts/${d.id}/send`);
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({ id: d.id, status: 'sent', messageId: expect.stringMatching(/^<[0-9a-f-]+@gmail\.com>$/) });
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.address).toBe(box.address);
+      expect(sent[0]?.envelopeTo.sort()).toEqual(['bob@example.test', 'cy@example.test', 'hidden@example.test']);
+      expect(sent[0]?.raw).not.toMatch(/hidden@example\.test/);
+      expect(sent[0]?.raw).toContain(`Message-ID: ${res.json().messageId}`);
+      // Gmail keeps its own Sent copy; the provider draft copy is removed after sending.
+      expect(log).toEqual(['smtp', 'remove:100']);
+      const after = (await call(u.headers, 'GET', `/drafts/${d.id}`)).json();
+      expect(after).toMatchObject({ status: 'sent', savedToProvider: false });
+      expect((await call(u.headers, 'GET', '/drafts?status=sent')).json().items).toHaveLength(1);
+    });
+
+    it('Aruba does not file sent mail by itself, so a copy is appended to Sent', async () => {
+      const u = await user('lee');
+      const box = await mailbox(u.headers, 'aruba');
+      const d = (await create(u.headers, box.id, body())).json();
+      expect((await call(u.headers, 'POST', `/drafts/${d.id}/send`)).statusCode).toBe(200);
+      expect(log).toEqual(['smtp', 'saveSent']);
+    });
+
+    it('a sent draft can’t be sent again, edited or its send repeated: 409; it can be deleted', async () => {
+      const u = await user('max');
+      const d = (await create(u.headers, (await mailbox(u.headers)).id, body())).json();
+      await call(u.headers, 'POST', `/drafts/${d.id}/send`);
+      const again = await call(u.headers, 'POST', `/drafts/${d.id}/send`);
+      expect(again.statusCode).toBe(409);
+      expect(again.json().error).toBe('draft_not_sendable');
+      expect((await call(u.headers, 'PATCH', `/drafts/${d.id}`, { subject: 'x' })).json().error).toBe('draft_not_editable');
+      expect(sent).toHaveLength(1);
+      expect((await call(u.headers, 'DELETE', `/drafts/${d.id}`)).statusCode).toBe(204);
+    });
+
+    it('two sends at once: exactly one goes out', async () => {
+      const u = await user('ned');
+      const d = (await create(u.headers, (await mailbox(u.headers)).id, body())).json();
+      sendDelay = 150;
+      const res = await Promise.all([1, 2, 3].map(() => call(u.headers, 'POST', `/drafts/${d.id}/send`)));
+      expect(res.map((r) => r.statusCode).sort()).toEqual([200, 409, 409]);
+      expect(sent).toHaveLength(1);
+    });
+
+    it('while a send is running the draft can be neither edited nor deleted', async () => {
+      const u = await user('olga');
+      const d = (await create(u.headers, (await mailbox(u.headers)).id, body())).json();
+      sendDelay = 200;
+      const pending = call(u.headers, 'POST', `/drafts/${d.id}/send`);
+      await new Promise((r) => setTimeout(r, 60));
+      expect((await call(u.headers, 'PATCH', `/drafts/${d.id}`, { subject: 'x' })).statusCode).toBe(409);
+      expect((await call(u.headers, 'DELETE', `/drafts/${d.id}`)).statusCode).toBe(409);
+      expect((await pending).statusCode).toBe(200);
+    });
+
+    it('a refused or unreachable provider sends nothing and leaves a draft that can be retried', async () => {
+      const u = await user('pat');
+      const d = (await create(u.headers, (await mailbox(u.headers)).id, body())).json();
+      for (const [err, status, code] of [
+        [new AppError(422, 'send_rejected', 'no', { protocol: 'smtp' }), 422, 'send_rejected'],
+        [new AppError(422, 'mailbox_login_failed', 'no', { protocol: 'smtp' }), 422, 'mailbox_login_failed'],
+        [new AppError(502, 'mail_server_unreachable', 'down', { protocol: 'smtp' }), 502, 'mail_server_unreachable'],
+      ] as const) {
+        failSend = err;
+        const res = await call(u.headers, 'POST', `/drafts/${d.id}/send`);
+        expect(res.statusCode).toBe(status);
+        expect(res.json().error).toBe(code);
+        expect((await call(u.headers, 'GET', `/drafts/${d.id}`)).json().status).toBe('draft');
+      }
+      failSend = null;
+      expect((await call(u.headers, 'POST', `/drafts/${d.id}/send`)).statusCode).toBe(200);
+      expect(sent).toHaveLength(1);
+    });
+
+    it('a claim abandoned for over five minutes can be taken again', async () => {
+      const u = await user('quin');
+      const d = (await create(u.headers, (await mailbox(u.headers)).id, body())).json();
+      await c.drafts.updateOne({ _id: new ObjectId(d.id) }, { $set: { status: 'sending', sendingAt: new Date(Date.now() - 6 * 60_000) } });
+      expect((await call(u.headers, 'POST', `/drafts/${d.id}/send`)).statusCode).toBe(200);
+      const fresh = (await create(u.headers, (await mailbox(u.headers)).id, body())).json();
+      await c.drafts.updateOne({ _id: new ObjectId(fresh.id) }, { $set: { status: 'sending', sendingAt: new Date() } });
+      expect((await call(u.headers, 'POST', `/drafts/${fresh.id}/send`)).statusCode).toBe(409);
+    });
+
+    it('send is rate-limited per user', async () => {
+      const u = await user('rae');
+      const other = await user('sam');
+      const ids = new ObjectId().toHexString();
+      const max = app.config.rateLimit.authMax;
+      let last = 0;
+      for (let i = 0; i < max + 1; i++) last = (await call(u.headers, 'POST', `/drafts/${ids}/send`)).statusCode;
+      expect(last).toBe(429);
+      expect((await call(other.headers, 'POST', `/drafts/${ids}/send`)).statusCode).toBe(404);
+    });
+  });
+});

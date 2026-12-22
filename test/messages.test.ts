@@ -26,6 +26,9 @@ describe('messages', () => {
       const base = a.address.startsWith('one') ? '2026-01-02' : '2026-01-01';
       return [sum(2, `${base}T10:00:00.000Z`), sum(1, `${base}T09:00:00.000Z`, true)].slice(0, opts.limit);
     },
+    async findByMessageId() {
+      return null;
+    },
     async get(a, opts): Promise<MessageFull | null> {
       calls.push({ op: 'get', address: a.address, password: a.password, opts });
       if (opts.uid === 404) return null;

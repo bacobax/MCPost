@@ -1,0 +1,244 @@
+import { randomUUID } from 'node:crypto';
+import type { FastifyBaseLogger } from 'fastify';
+import { MongoServerError, ObjectId, type Db } from 'mongodb';
+import type { DraftDoc } from '../db/collections.js';
+import { AppError } from '../lib/errors.js';
+import { renderDraft, renderForSend, type RenderInput } from '../lib/draft-render.js';
+import { getProvider } from '../providers/index.js';
+import {
+  claimDraftForSend,
+  deleteDraft,
+  findDraft,
+  insertDraft,
+  listDrafts,
+  markDraftSent,
+  releaseSendClaim,
+  updateDraftContent,
+  type DraftContent,
+} from '../repositories/drafts.js';
+import type { MailAccess, MailReader } from './mail-reader.js';
+import type { MailWriter } from './mail-writer.js';
+import type { MailboxService } from './mailboxes.js';
+
+/**
+ * Drafts — SPEC §5. LLMs can only draft: `send` is REST only (no MCP tool calls it).
+ * Order of writes: the provider first, then the database, so a provider failure leaves nothing behind
+ * and a database failure leaves at most a copy the user can delete in webmail.
+ */
+
+export interface DraftView {
+  id: string;
+  mailboxId: string;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  text: string;
+  inReplyTo: string | null;
+  references: string[];
+  savedToProvider: boolean;
+  status: 'draft' | 'sent';
+  updatedAt: string;
+  /** The draft as ready-to-copy text: headers plus body. */
+  rendered: string;
+}
+
+export interface CreateDraftInput extends DraftContent {
+  replyTo?: { messageId: string } | undefined;
+  saveToProvider?: boolean | undefined;
+}
+
+export interface DraftService {
+  create(userId: ObjectId, mailboxId: ObjectId, input: CreateDraftInput): Promise<DraftView>;
+  list(userId: ObjectId, filter: { mailboxId?: ObjectId | undefined; status?: 'draft' | 'sent' | undefined }): Promise<DraftView[]>;
+  get(userId: ObjectId, id: ObjectId): Promise<DraftView>;
+  update(userId: ObjectId, id: ObjectId, patch: { [K in keyof DraftContent]?: DraftContent[K] | undefined }): Promise<DraftView>;
+  remove(userId: ObjectId, id: ObjectId): Promise<void>;
+  send(userId: ObjectId, id: ObjectId): Promise<{ id: string; status: 'sent'; messageId: string }>;
+}
+
+const notFound = () => new AppError(404, 'not_found', 'Draft not found');
+const notEditable = () => new AppError(409, 'draft_not_editable', 'This draft was already sent or is being sent');
+
+export function createDraftService(
+  db: Db,
+  mailboxes: MailboxService,
+  reader: MailReader,
+  writer: MailWriter,
+  log: FastifyBaseLogger,
+): DraftService {
+  async function accessFor(userId: ObjectId, mailboxId: ObjectId): Promise<MailAccess> {
+    const creds = await mailboxes.credentials(userId, mailboxId);
+    if (!creds) throw new AppError(404, 'not_found', 'Mailbox not found');
+    return { provider: getProvider(creds.provider), address: creds.address, password: creds.password };
+  }
+
+  const renderInput = (d: DraftDoc, from: string, date: Date): RenderInput => ({
+    from, to: d.to, cc: d.cc, bcc: d.bcc, subject: d.subject, text: d.text,
+    messageId: d.messageId, inReplyTo: d.inReplyTo, references: d.references, date,
+  });
+
+  async function view(d: DraftDoc, from: string): Promise<DraftView> {
+    return {
+      id: d._id.toHexString(),
+      mailboxId: d.mailboxId.toHexString(),
+      to: d.to, cc: d.cc, bcc: d.bcc, subject: d.subject, text: d.text,
+      inReplyTo: d.inReplyTo,
+      references: d.references,
+      savedToProvider: d.providerCopy !== null,
+      status: d.status === 'sent' ? 'sent' : 'draft',
+      updatedAt: d.updatedAt.toISOString(),
+      rendered: (await renderDraft(renderInput(d, from, d.updatedAt))).toString('utf8'),
+    };
+  }
+
+  /** The From address of a draft is its mailbox's address; a draft whose mailbox is gone doesn't exist. */
+  async function load(userId: ObjectId, id: ObjectId): Promise<{ doc: DraftDoc; access: MailAccess }> {
+    const doc = await findDraft(db, userId, id);
+    if (!doc) throw notFound();
+    return { doc, access: await accessFor(userId, doc.mailboxId) };
+  }
+
+  const svc: DraftService = {
+    async create(userId, mailboxId, input) {
+      const access = await accessFor(userId, mailboxId);
+      const now = new Date();
+
+      let inReplyTo: string | null = null;
+      let references: string[] = [];
+      if (input.replyTo) {
+        inReplyTo = input.replyTo.messageId;
+        let chain: string[] = [];
+        try {
+          chain = (await reader.findByMessageId(access, inReplyTo))?.references ?? [];
+        } catch {
+          // The lookup is a convenience: without it the draft still threads on In-Reply-To.
+          log.debug({ mailboxId: mailboxId.toHexString() }, 'reply lookup failed');
+        }
+        references = [...new Set([...chain, inReplyTo])];
+      }
+
+      const doc: DraftDoc = {
+        _id: new ObjectId(),
+        userId,
+        mailboxId,
+        to: input.to, cc: input.cc, bcc: input.bcc, subject: input.subject, text: input.text,
+        messageId: `<${randomUUID()}@${access.address.split('@')[1] ?? 'localhost'}>`,
+        inReplyTo,
+        references,
+        providerCopy: null,
+        status: 'draft',
+        sendingAt: null,
+        sentAt: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      if (input.saveToProvider) {
+        doc.providerCopy = await writer.saveDraft(access, await renderDraft(renderInput(doc, access.address, now)), null);
+      }
+      try {
+        await insertDraft(db, doc);
+      } catch (err) {
+        if (doc.providerCopy) await writer.removeDraft(access, doc.providerCopy).catch(() => {});
+        throw err instanceof MongoServerError ? new AppError(500, 'internal_error', 'Could not save the draft') : err;
+      }
+      log.info({ userId: userId.toHexString(), draftId: doc._id.toHexString(), savedToProvider: doc.providerCopy !== null }, 'draft created');
+      return view(doc, access.address);
+    },
+
+    async list(userId, filter) {
+      const docs = await listDrafts(db, userId, {
+        ...(filter.mailboxId ? { mailboxId: filter.mailboxId } : {}),
+        ...(filter.status ? { status: filter.status } : {}),
+      });
+      // One mailbox lookup per mailbox, not per draft; drafts of a removed mailbox are deleted with it.
+      const from = new Map<string, string>();
+      for (const d of docs) {
+        const key = d.mailboxId.toHexString();
+        if (!from.has(key)) from.set(key, (await mailboxes.credentials(userId, d.mailboxId))?.address ?? '');
+      }
+      return Promise.all(docs.map((d) => view(d, from.get(d.mailboxId.toHexString()) ?? '')));
+    },
+
+    async get(userId, id) {
+      const { doc, access } = await load(userId, id);
+      return view(doc, access.address);
+    },
+
+    async update(userId, id, patch) {
+      const { doc, access } = await load(userId, id);
+      if (doc.status !== 'draft') throw notEditable();
+      const next: DraftDoc = {
+        ...doc,
+        to: patch.to ?? doc.to,
+        cc: patch.cc ?? doc.cc,
+        bcc: patch.bcc ?? doc.bcc,
+        subject: patch.subject ?? doc.subject,
+        text: patch.text ?? doc.text,
+        updatedAt: new Date(),
+      };
+      const content: DraftContent = { to: next.to, cc: next.cc, bcc: next.bcc, subject: next.subject, text: next.text };
+
+      // Provider first: APPEND the new copy and delete the old one. A failure here leaves the draft as it was.
+      const copy = doc.providerCopy
+        ? await writer.saveDraft(access, await renderDraft(renderInput(next, access.address, next.updatedAt)), doc.providerCopy)
+        : null;
+      if (!(await updateDraftContent(db, userId, id, content, copy, next.updatedAt))) {
+        if (copy) await writer.removeDraft(access, copy).catch(() => {});
+        throw notEditable();
+      }
+      return view({ ...next, providerCopy: copy }, access.address);
+    },
+
+    async remove(userId, id) {
+      const doc = await findDraft(db, userId, id);
+      if (!doc) throw notFound();
+      if (!(await deleteDraft(db, userId, id))) throw notEditable();
+      if (doc.providerCopy) {
+        try {
+          await writer.removeDraft(await accessFor(userId, doc.mailboxId), doc.providerCopy);
+        } catch {
+          log.warn({ draftId: id.toHexString() }, 'draft deleted here, but its provider copy could not be removed');
+        }
+      }
+    },
+
+    async send(userId, id) {
+      const now = new Date();
+      const claimed = await claimDraftForSend(db, userId, id, now);
+      if (!claimed) {
+        if (!(await findDraft(db, userId, id))) throw notFound();
+        throw new AppError(409, 'draft_not_sendable', 'This draft was already sent or is being sent');
+      }
+      try {
+        const access = await accessFor(userId, claimed.mailboxId);
+        const raw = await renderForSend(renderInput(claimed, access.address, now));
+        const envelopeTo = [...new Set([...claimed.to, ...claimed.cc, ...claimed.bcc])];
+        await writer.send(access, { raw, envelopeTo });
+        // From here the message is out: the draft is marked sent before any clean-up that may fail.
+        // If this write fails the claim simply expires after five minutes; releasing it would allow a second send.
+        await markDraftSent(db, userId, id, now).catch((e: unknown) => {
+          log.error({ draftId: id.toHexString(), err: e instanceof Error ? e.name : 'unknown' }, 'sent, but the draft could not be marked sent');
+        });
+        log.info({ userId: userId.toHexString(), draftId: id.toHexString() }, 'draft sent');
+        if (!access.provider.savesSentCopy) {
+          await writer.saveSent(access, await renderDraft(renderInput(claimed, access.address, now))).catch(() => {
+            log.warn({ draftId: id.toHexString() }, 'sent, but the copy in Sent could not be saved');
+          });
+        }
+        if (claimed.providerCopy) {
+          await writer.removeDraft(access, claimed.providerCopy).catch(() => {
+            log.warn({ draftId: id.toHexString() }, 'sent, but the provider draft copy could not be removed');
+          });
+        }
+        return { id: id.toHexString(), status: 'sent' as const, messageId: claimed.messageId };
+      } catch (err) {
+        // Nothing was sent (a failure after markDraftSent is swallowed above): the draft can be retried.
+        await releaseSendClaim(db, userId, id).catch(() => {});
+        throw err;
+      }
+    },
+  };
+  return svc;
+}

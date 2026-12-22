@@ -25,6 +25,8 @@ export interface MailProvider {
   imap: MailEndpoint;
   smtp: MailEndpoint;
   auth: 'app-password';
+  /** true = the provider files a copy of sent mail in Sent by itself (Gmail does), so we must not append one. */
+  savesSentCopy: boolean;
   /** Cleans up what the user typed. Gmail shows app passwords as four groups of four letters. */
   normalizePassword(password: string): string;
 }
@@ -35,6 +37,7 @@ export const PROVIDERS: Readonly<Record<ProviderId, MailProvider>> = {
     imap: { host: 'imap.gmail.com', port: 993, secure: true },
     smtp: { host: 'smtp.gmail.com', port: 465, secure: true },
     auth: 'app-password',
+    savesSentCopy: true,
     normalizePassword: (password) => password.replace(/\s+/g, ''),
   },
   aruba: {
@@ -42,6 +45,7 @@ export const PROVIDERS: Readonly<Record<ProviderId, MailProvider>> = {
     imap: { host: 'imaps.aruba.it', port: 993, secure: true },
     smtp: { host: 'smtps.aruba.it', port: 465, secure: true },
     auth: 'app-password',
+    savesSentCopy: false,
     // A mailbox password may contain spaces, so it is used exactly as typed.
     normalizePassword: (password) => password,
   },

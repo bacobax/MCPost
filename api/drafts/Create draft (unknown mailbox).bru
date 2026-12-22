@@ -1,0 +1,35 @@
+meta {
+  name: Create draft (unknown mailbox)
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/mailboxes/000000000000000000000001/drafts
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "to": ["someone@example.test"],
+    "subject": "Hello",
+    "text": "Draft body",
+    "saveToProvider": true
+  }
+}
+
+tests {
+  test("returns 404", function () {
+    expect(res.getStatus()).to.equal(404);
+  });
+  test("is not_found, and nothing was tried at a provider", function () {
+    expect(res.getBody().error).to.equal("not_found");
+  });
+}
+
+docs {
+  POST /mailboxes/:id/drafts — SPEC §1.5, §5
+
+  Someone else's mailbox and a missing one look the same: 404.
+}

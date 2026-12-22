@@ -1,0 +1,85 @@
+import type { Db, ObjectId } from 'mongodb';
+import { collections, type DraftDoc, type ProviderCopy } from '../db/collections.js';
+
+/**
+ * Drafts — SPEC §5. Every query is filtered by `userId`: another user's draft is just not found.
+ * These return documents; the service builds the API view (it needs to render the message).
+ */
+
+export async function insertDraft(db: Db, doc: DraftDoc): Promise<void> {
+  await collections(db).drafts.insertOne(doc);
+}
+
+export function findDraft(db: Db, userId: ObjectId, id: ObjectId): Promise<DraftDoc | null> {
+  return collections(db).drafts.findOne({ _id: id, userId });
+}
+
+export function listDrafts(
+  db: Db,
+  userId: ObjectId,
+  filter: { mailboxId?: ObjectId; status?: 'draft' | 'sent' },
+): Promise<DraftDoc[]> {
+  return collections(db)
+    .drafts.find({
+      userId,
+      ...(filter.mailboxId ? { mailboxId: filter.mailboxId } : {}),
+      // A draft being sent right now still counts as a draft.
+      ...(filter.status === 'sent' ? { status: 'sent' as const } : filter.status === 'draft' ? { status: { $ne: 'sent' as const } } : {}),
+    })
+    .sort({ updatedAt: -1, _id: -1 })
+    .limit(500)
+    .toArray();
+}
+
+export type DraftContent = Pick<DraftDoc, 'to' | 'cc' | 'bcc' | 'subject' | 'text'>;
+
+/** Edits a draft only while it is still a plain draft. false = it was sent (or is being sent) meanwhile. */
+export async function updateDraftContent(
+  db: Db,
+  userId: ObjectId,
+  id: ObjectId,
+  content: DraftContent,
+  providerCopy: ProviderCopy | null,
+  now: Date,
+): Promise<boolean> {
+  const res = await collections(db).drafts.updateOne(
+    { _id: id, userId, status: 'draft' },
+    { $set: { ...content, providerCopy, updatedAt: now } },
+  );
+  return res.matchedCount > 0;
+}
+
+/** Deletes unless a send is in progress. */
+export async function deleteDraft(db: Db, userId: ObjectId, id: ObjectId): Promise<boolean> {
+  const res = await collections(db).drafts.deleteOne({ _id: id, userId, status: { $ne: 'sending' } });
+  return res.deletedCount > 0;
+}
+
+const STALE_SEND_MS = 5 * 60_000;
+
+/**
+ * Takes the send claim in one atomic write, so two requests can't both send. A claim older than five
+ * minutes is treated as abandoned (the process died mid-send).
+ */
+export function claimDraftForSend(db: Db, userId: ObjectId, id: ObjectId, now: Date): Promise<DraftDoc | null> {
+  return collections(db).drafts.findOneAndUpdate(
+    {
+      _id: id,
+      userId,
+      $or: [{ status: 'draft' }, { status: 'sending', sendingAt: { $lt: new Date(now.getTime() - STALE_SEND_MS) } }],
+    },
+    { $set: { status: 'sending', sendingAt: now } },
+    { returnDocument: 'after' },
+  );
+}
+
+export async function releaseSendClaim(db: Db, userId: ObjectId, id: ObjectId): Promise<void> {
+  await collections(db).drafts.updateOne({ _id: id, userId, status: 'sending' }, { $set: { status: 'draft', sendingAt: null } });
+}
+
+export async function markDraftSent(db: Db, userId: ObjectId, id: ObjectId, now: Date): Promise<void> {
+  await collections(db).drafts.updateOne(
+    { _id: id, userId },
+    { $set: { status: 'sent', sendingAt: null, sentAt: now, providerCopy: null, updatedAt: now } },
+  );
+}

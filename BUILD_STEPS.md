@@ -1,7 +1,7 @@
 # MCPost build steps
 
 The order is fixed in [CLAUDE.md](CLAUDE.md). [SPEC.md](SPEC.md) is the source of truth for what each step must do.
-Last updated after step 6 (321 Vitest tests).
+Last updated after step 7 (341 Vitest tests).
 
 | Step | What | Status | Commit |
 |---|---|---|---|
@@ -12,7 +12,8 @@ Last updated after step 6 (321 Vitest tests).
 | 4 | `requireApiToken` | done | |
 | 5 | Mailboxes (Gmail, Aruba) | done | |
 | 6 | Reading mail | done | |
-| 7 | Drafts | todo | |
+| 7 | Drafts and sending | done | |
+
 | 8 | Threads | todo | |
 | 9 | Watcher | todo | |
 | 10 | MCP | todo | |
@@ -58,15 +59,16 @@ Fastify app and `buildApp`, MongoDB connection (the server won't start if it can
 - `src/services/mail-reader.ts` (imapflow + mailparser, injectable as `mailReader`) and `src/services/messages.ts`.
 - Tests use a fake reader plus real parsing; the IMAP FETCH path itself is only checked by hand against a real mailbox (README, Trying Gmail and Aruba).
 
-## Next: step 7, drafts (SPEC §5)
-- Create, list, get, update, delete drafts. Optionally `APPEND` to the provider's `\Drafts` folder, found through SPECIAL-USE, and replace it on update.
-- `replyTo` sets `In-Reply-To` and `References`.
-- `POST /drafts/:id/send` (`mail:send`, REST only) sends over SMTP and saves to `\Sent` where needed.
+### Step 7: drafts and sending (SPEC §5)
+- Create, list, get, patch, delete drafts; `replyTo` sets In-Reply-To and References; `saveToProvider` APPENDs to the SPECIAL-USE \Drafts folder and PATCH/DELETE keep that copy in step.
+- `POST /drafts/:id/send` (`mail:send`, REST only, rate-limited): atomic claim, SMTP with Bcc in the envelope only, then marks sent, removes the provider draft copy and appends to \Sent where the provider doesn't (Aruba).
+- Input can't add headers or hidden recipients (plain addresses, one-line subject, 50 recipients, size caps). Removing a mailbox deletes its drafts.
+- `mail-writer.ts` is injectable (`mailWriter`). Tests use a fake writer; the real SMTP sender and the renderer run against a local `smtp-server`. IMAP APPEND and deleting the old copy are only checked by hand (README, Trying Gmail and Aruba; Bruno Create draft with `saveToProvider`, Send draft needs `confirmSend: yes`).
 
+## Next: step 8, threads (SPEC §6.1 to §6.3, §6.5)
 ## After that
 
 
-### Step 8: threads (SPEC §6.1 to §6.3, §6.5)
 - Track a thread from one message: backfill through `References` and `In-Reply-To`, or `X-GM-THRID` on Gmail. Match new mail by Message-ID only, never by subject.
 - `GET /threads`, `GET /threads/:id`, `PATCH` (pause, resume, mark read), `DELETE`.
 

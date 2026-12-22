@@ -1,0 +1,23 @@
+meta {
+  name: Get draft (unknown)
+  type: http
+  seq: 10
+}
+
+get {
+  url: {{baseUrl}}/drafts/000000000000000000000001
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("returns 404", function () {
+    expect(res.getStatus()).to.equal(404);
+  });
+}
+
+docs {
+  GET /drafts/:id — SPEC §1.5, §5
+
+  Another user's draft and a missing one look the same: 404.
+}

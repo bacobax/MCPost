@@ -79,12 +79,43 @@ export interface MailboxDoc {
   createdAt: Date;
 }
 
+/** Where the provider's copy of a draft lives (IMAP APPEND to \Drafts). */
+export interface ProviderCopy {
+  folder: string;
+  uid: number;
+  uidValidity: string;
+}
+
+/** A draft (SPEC §5). Always stored here; the provider copy is optional. */
+export interface DraftDoc {
+  _id: ObjectId;
+  userId: ObjectId;
+  mailboxId: ObjectId;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  text: string;
+  /** Generated when the draft is created, so the same Message-ID is on the provider copy and on what is sent. */
+  messageId: string;
+  inReplyTo: string | null;
+  references: string[];
+  providerCopy: ProviderCopy | null;
+  /** 'sending' is the claim held while SMTP runs, so a draft can't be sent twice at once. */
+  status: 'draft' | 'sending' | 'sent';
+  sendingAt: Date | null;
+  sentAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export interface Collections {
   invites: Collection<InviteDoc>;
   users: Collection<UserDoc>;
   sessions: Collection<SessionDoc>;
   apiTokens: Collection<ApiTokenDoc>;
   mailboxes: Collection<MailboxDoc>;
+  drafts: Collection<DraftDoc>;
 }
 
 export function collections(db: Db): Collections {
@@ -94,6 +125,7 @@ export function collections(db: Db): Collections {
     sessions: db.collection<SessionDoc>('sessions'),
     apiTokens: db.collection<ApiTokenDoc>('apiTokens'),
     mailboxes: db.collection<MailboxDoc>('mailboxes'),
+    drafts: db.collection<DraftDoc>('drafts'),
   };
 }
 
@@ -115,5 +147,7 @@ export async function ensureIndexes(db: Db): Promise<void> {
     c.apiTokens.createIndex({ userId: 1 }, { name: 'userId' }),
     c.apiTokens.createIndex({ tokenHash: 1 }, { unique: true, name: 'tokenHash_unique' }),
     c.mailboxes.createIndex({ userId: 1, address: 1 }, { unique: true, name: 'userId_address_unique' }),
+    c.drafts.createIndex({ userId: 1, updatedAt: -1 }, { name: 'userId_updatedAt' }),
+    c.drafts.createIndex({ mailboxId: 1 }, { name: 'mailboxId' }),
   ]);
 }

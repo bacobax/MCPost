@@ -197,6 +197,18 @@ Special folders such as Drafts and Sent are found through **IMAP SPECIAL-USE** (
 
 **LLMs can only draft.** The MCP route has no send tool, whatever scopes its token has.
 
+Details (scope `drafts:write` for everything but sending):
+- **Input is checked so no field can add a header line or a hidden recipient.** Addresses are plain `user@host` (no display names), at most 254 characters, at least one in `to`, at most 50 recipients in all; the subject is one line of at most 500 characters; the text at most 200,000. Anything else is `400`. `replyTo.messageId` must look like `<id@host>`.
+- From is always the mailbox's address. The draft gets its own Message-ID when it is created; the copy at the provider and the message that is sent carry the same one.
+- `replyTo`: In-Reply-To is that Message-ID. References is the original's own References plus that Message-ID when the message is found in INBOX, otherwise just that Message-ID.
+- The provider is written first, then the database, so a provider failure (`502`, or `422 folder_not_found` if there is no `\Drafts` folder) stores nothing. The folder is found by IMAP SPECIAL-USE, never by name.
+- `PATCH` replaces the provider copy: the new one is appended, then the old one is deleted, but only if the folder's UIDVALIDITY is still the stored one. A sent draft, or one being sent, is `409 draft_not_editable`.
+- `DELETE` also removes the provider copy; if the provider can't be reached the draft is still deleted here and a warning is logged. Removing a mailbox deletes its drafts here (not the provider's copies).
+- **Sending:** the draft is claimed with one atomic write (`draft` → `sending`), so two requests can't both send; the loser gets `409 draft_not_sendable`. A claim older than five minutes counts as abandoned. The message goes over SMTP to to, cc and bcc (Bcc travels in the envelope only, never as a header). A provider that refuses the recipients is `422 send_rejected`, the login `422 mailbox_login_failed`, an unreachable server `502`; in all three the draft stays a draft. After sending the draft is marked sent, then the provider's draft copy is removed and, for providers that don't file it themselves (Aruba, not Gmail), a copy is appended to `\Sent`. Those clean-up steps are best effort and never turn a sent message into an error.
+- A timeout can leave it unknown whether the provider took the message: check Sent before retrying.
+- `POST /drafts/:id/send` is rate-limited per user (same limit as `/auth/*`).
+- Another user's draft or mailbox is `404`, and no provider is contacted.
+
 ---
 
 ## 6. Thread tracking

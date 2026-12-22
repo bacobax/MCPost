@@ -44,6 +44,8 @@ export interface MessageFull extends MessageSummary {
 export interface MailReader {
   /** Newest first. */
   list(access: MailAccess, opts: { folder: string; limit: number; unread: boolean }): Promise<MessageSummary[]>;
+  /** The References chain of the INBOX message with this Message-ID, or null if it isn't there (SPEC §5, replyTo). */
+  findByMessageId(access: MailAccess, messageId: string): Promise<{ references: string[] } | null>;
   /** null = no such uid in that folder. */
   get(access: MailAccess, opts: { folder: string; uid: number; markSeen: boolean }): Promise<MessageFull | null>;
 }
@@ -146,6 +148,18 @@ export const imapMailReader: MailReader = {
         out.push(summaryOf(folder, msg));
       }
       return out.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '') || b.uid - a.uid);
+    }),
+
+  findByMessageId: (access, messageId) =>
+    withClient(access, 'INBOX', true, async (client) => {
+      const found = (await client.search({ header: { 'message-id': messageId } }, { uid: true })) || [];
+      const uid = found[found.length - 1];
+      if (uid === undefined) return null;
+      const msg = await client.fetchOne(String(uid), { uid: true, headers: ['references', 'in-reply-to'] }, { uid: true });
+      if (!msg || !msg.headers) return { references: [] };
+      const parsed = await simpleParser(Buffer.concat([msg.headers, Buffer.from('\r\n')]));
+      const refs = Array.isArray(parsed.references) ? parsed.references : parsed.references ? [parsed.references] : [];
+      return { references: refs };
     }),
 
   get: (access, { folder, uid, markSeen }) =>
