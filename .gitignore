@@ -19,3 +19,4 @@ graphify-out/
 
 # Personal Claude Code settings
 .claude/settings.local.json
+.vercel

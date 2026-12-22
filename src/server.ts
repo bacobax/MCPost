@@ -21,9 +21,9 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   });
 }
 
-try {
-  await app.listen({ host: config.host, port: config.port });
-} catch (err) {
+// Not awaited, on purpose: on Vercel the loader takes over listen(), and waiting for it while this
+// module is still loading left every request hanging.
+app.listen({ host: config.host, port: config.port }).catch((err: unknown) => {
   app.log.error(err);
   process.exit(1);
-}
+});

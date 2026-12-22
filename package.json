@@ -43,5 +43,10 @@
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "@fastify/static": {
+      "content-disposition": "^2.0.1"
+    }
   }
 }

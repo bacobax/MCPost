@@ -92,6 +92,23 @@ Before putting it on the internet:
 - `ADMIN_ROUTES_ENABLED=false` once your invites are made, or block `/admin` at the proxy.
 - Not yet tried against real Gmail or Aruba accounts, MCP Inspector or a real LLM client.
 
+### Vercel (watcher off)
+
+[vercel.json](vercel.json) deploys the server and web app as one Vercel Function, entered through [server.js](server.js). The watcher needs a process that stays up, so it is off here: tracked threads don't gain new replies on their own. You need a hosted MongoDB (e.g. Atlas) that accepts connections from Vercel.
+
+```bash
+npx vercel login
+npx vercel link --yes --project mcpost
+node scripts/vercel-env.mjs      # sets the variables; secrets are kept in .env.vercel.local
+npx vercel deploy --prod
+```
+
+If `.env` points at a hosted database, the script reuses that address and its `CREDENTIALS_KEY`: the key must match what encrypted the stored mail passwords. Change variables, then deploy again for them to apply.
+
+The `overrides` entry in [package.json](package.json) keeps `@fastify/static` on a CommonJS `content-disposition`: Vercel's loader can't `require()` the ES module one, and the server crashes on start. Check with `node --no-experimental-require-module dist/server.js` before removing it.
+
+Rate limits are counted in memory, so each running copy counts on its own. [.vercelignore](.vercelignore) lists the only files uploaded.
+
 ## Database
 
 MongoDB. The server connects at startup and refuses to start if the database can't be reached. In development, run it locally (data in `.data/db/`, git-ignored):

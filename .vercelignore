@@ -1,0 +1,14 @@
+# Upload only what the build needs. Everything else stays here: .env files and the Bruno
+# collection (which can hold real mail passwords) must never leave this machine.
+/*
+!/src
+!/web
+!/server.js
+!/package.json
+!/package-lock.json
+!/tsconfig.json
+!/tsconfig.build.json
+!/vercel.json
+/web/node_modules
+/web/dist
+.env*
