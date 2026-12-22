@@ -44,7 +44,10 @@ export interface BuildAppOptions {
  */
 export async function buildApp(config: AppConfig, opts: BuildAppOptions = {}): Promise<FastifyInstance> {
   const app = Fastify({
-    trustProxy: config.trustProxy,
+    // Not the plain boolean (that trusts every hop, so the client IP would be an X-Forwarded-For entry the
+    // client writes itself), and not a number (Fastify ignores hop counts and would trust nothing).
+    // hop 0 is the connection's own peer: the proxy (SPEC §9).
+    trustProxy: config.trustProxy ? (_address: string, hop: number) => hop === 0 : false,
     logger:
       opts.logger === false
         ? false

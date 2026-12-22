@@ -6,7 +6,7 @@ import { AppError } from '../lib/errors.js';
  * Rate limiting — SPEC §9. Registered on the root with `global: false`: nothing is limited
  * unless a route group opts in with `rateLimitHook()`.
  *
- * Limits count per client IP (behind a proxy, set TRUST_PROXY=true so the real IP is used).
+ * Limits count per client IP (behind a proxy, set TRUST_PROXY=true so the real IP is used; one proxy hop is trusted).
  * The in-memory store is fine for one server process; several processes would need Redis.
  */
 export async function registerRateLimit(app: FastifyInstance): Promise<void> {

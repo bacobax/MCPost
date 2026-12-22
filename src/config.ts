@@ -12,7 +12,10 @@ const envSchema = z.object({
   LOG_LEVEL: z
     .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
     .default('info'),
-  /** true when behind the host's reverse proxy, so client IPs (rate limiting) come from X-Forwarded-For. */
+  /**
+   * true when behind the host's reverse proxy, so client IPs (rate limiting) come from X-Forwarded-For.
+   * Only that one proxy is trusted: the address it added last. Leave false when nothing is in front.
+   */
   TRUST_PROXY: z.stringbool().default(false),
 
   /** The god token (SPEC §1.1). Only ever accepted on /admin/*. */
