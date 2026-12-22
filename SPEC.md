@@ -191,6 +191,7 @@ Special folders such as Drafts and Sent are found through **IMAP SPECIAL-USE** (
 
 - The draft is always stored in MCPost and **returned as ready-to-copy text**: headers plus body.
 - With `saveToProvider: true`, the server also runs **IMAP `APPEND`** to the mailbox's `\Drafts` folder with the `\Draft` flag. The draft then appears in Gmail or Aruba webmail, where a person can review and send it.
+- A mailbox removed while a draft is being created is `404`: no draft is stored, and a copy already appended to `\Drafts` is removed (best effort).
 - With `replyTo`, the server sets `In-Reply-To` and `References`, so the draft joins the right conversation when it is sent.
 - `GET /drafts`, `GET /drafts/:id`, `PATCH /drafts/:id`, `DELETE /drafts/:id`. Changing a draft also replaces the copy in the provider's Drafts folder.
 - `POST /drafts/:id/send` needs the `mail:send` scope and exists **only on REST**. It sends over SMTP, then saves a copy to `\Sent` unless the provider does that itself, as Gmail does.

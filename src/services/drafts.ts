@@ -137,11 +137,19 @@ export function createDraftService(
       if (input.saveToProvider) {
         doc.providerCopy = await writer.saveDraft(access, await renderDraft(renderInput(doc, access.address, now)), null);
       }
-      try {
-        await insertDraft(db, doc);
-      } catch (err) {
+      const discardCopy = async () => {
         if (doc.providerCopy) await writer.removeDraft(access, doc.providerCopy).catch(() => {});
+      };
+      let stored: 'stored' | 'mailbox_gone';
+      try {
+        stored = await insertDraft(db, doc);
+      } catch (err) {
+        await discardCopy();
         throw err instanceof MongoServerError ? new AppError(500, 'internal_error', 'Could not save the draft') : err;
+      }
+      if (stored === 'mailbox_gone') {
+        await discardCopy();
+        throw new AppError(404, 'not_found', 'Mailbox not found');
       }
       log.info({ userId: userId.toHexString(), draftId: doc._id.toHexString(), savedToProvider: doc.providerCopy !== null }, 'draft created');
       return view(doc, access.address);

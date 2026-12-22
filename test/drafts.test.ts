@@ -22,14 +22,22 @@ describe('drafts', () => {
   /** When set, send() reports it has started and then waits: no timers, so no flakiness under load. */
   let gate: { started: () => void; release: Promise<void> } | null = null;
   let chain: string[] | null = null;
+  /** Runs once during the next provider call: what happens to the server while a draft is being created. */
+  let during: (() => Promise<unknown>) | null = null;
+  async function interrupt() {
+    const hook = during;
+    during = null;
+    await hook?.();
+  }
 
   const reader: MailReader = {
     async list() { return []; },
     async get() { return null; },
-    async findByMessageId() { return chain ? { references: chain } : null; },
+    async findByMessageId() { await interrupt(); return chain ? { references: chain } : null; },
   };
   const writer: MailWriter = {
     async saveDraft(_a, raw, replace) {
+      await interrupt();
       if (failSave) throw new AppError(502, 'mail_server_unreachable', 'down', { protocol: 'imap' });
       saved.push({ raw: raw.toString('utf8'), replace });
       log.push(replace ? `replace:${replace.uid}` : 'save');
@@ -57,7 +65,7 @@ describe('drafts', () => {
   afterAll(() => closeTestApp(app));
   beforeEach(async () => {
     nextUid = 100; log.length = 0; sent.length = 0; saved.length = 0;
-    failSave = false; failSend = null; sendDelay = 0; chain = null; gate = null;
+    failSave = false; failSend = null; sendDelay = 0; chain = null; gate = null; during = null;
     await Promise.all([c.users.deleteMany({}), c.apiTokens.deleteMany({}), c.mailboxes.deleteMany({}), c.drafts.deleteMany({})]);
   });
 
@@ -175,6 +183,28 @@ describe('drafts', () => {
       expect((await create(mallory.headers, box.id, body({ saveToProvider: true }))).statusCode).toBe(404);
       expect((await create(mallory.headers, new ObjectId().toHexString(), body())).statusCode).toBe(404);
       expect(log).toEqual([]);
+    });
+  });
+
+  describe('a mailbox removed while a draft is being created', () => {
+    async function removedDuringCreate(name: string, extra: object) {
+      const u = await user(name);
+      const box = await mailbox(u.headers);
+      during = () => call(u.headers, 'DELETE', `/mailboxes/${box.id}`);
+      const res = await create(u.headers, box.id, body(extra));
+      expect(res.statusCode).toBe(404);
+      expect(await c.mailboxes.countDocuments()).toBe(0);
+      expect(await c.drafts.countDocuments()).toBe(0);
+    }
+
+    it('during the reply lookup: 404 and no draft left', async () => {
+      await removedDuringCreate('gone-reply', { replyTo: { messageId: '<1@x.test>' } });
+      expect(log).toEqual([]);
+    });
+
+    it('during saveToProvider: 404, no draft left and the appended copy removed', async () => {
+      await removedDuringCreate('gone-save', { saveToProvider: true });
+      expect(log).toEqual(['save', 'remove:100']);
     });
   });
 

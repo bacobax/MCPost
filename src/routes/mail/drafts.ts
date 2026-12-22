@@ -73,7 +73,7 @@ export const draftRoutes: FastifyPluginAsyncZod = async (app) => {
    *  - saveToProvider=true → IMAP APPEND to the \Drafts special-use folder with the \Draft flag.
    *    No \Drafts folder → 422 folder_not_found, and nothing is stored.
    *  - replyTo → In-Reply-To is that Message-ID; References is its chain when the message is found in INBOX.
-   * 201: Draft. Another user's mailbox → 404.
+   * 201: Draft. Another user's mailbox → 404 (also a mailbox removed meanwhile; nothing is kept then).
    */
   app.post(
     '/mailboxes/:id/drafts',

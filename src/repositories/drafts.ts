@@ -6,8 +6,25 @@ import { collections, type DraftDoc, type ProviderCopy } from '../db/collections
  * These return documents; the service builds the API view (it needs to render the message).
  */
 
-export async function insertDraft(db: Db, doc: DraftDoc): Promise<void> {
-  await collections(db).drafts.insertOne(doc);
+/**
+ * Stores a new draft. 'mailbox_gone' = the mailbox was removed while the draft was being prepared.
+ * Nothing is kept then, nor on an error.
+ */
+export async function insertDraft(db: Db, doc: DraftDoc): Promise<'stored' | 'mailbox_gone'> {
+  const c = collections(db);
+  const { _id, userId, mailboxId } = doc;
+  const discard = () => c.drafts.deleteOne({ _id, userId });
+  try {
+    await c.drafts.insertOne(doc);
+    // Checked AFTER the insert: deleteMailbox removes the mailbox document before its drafts, so a
+    // removal is either seen here or comes later and takes this draft with it.
+    if ((await c.mailboxes.countDocuments({ _id: mailboxId, userId }, { limit: 1 })) > 0) return 'stored';
+    await discard();
+    return 'mailbox_gone';
+  } catch (err) {
+    await discard().catch(() => {});
+    throw err;
+  }
 }
 
 export function findDraft(db: Db, userId: ObjectId, id: ObjectId): Promise<DraftDoc | null> {
