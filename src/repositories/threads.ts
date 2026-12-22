@@ -67,17 +67,31 @@ export async function findThreadByIds(
 
 /**
  * Stores a new thread: the messages first, then the thread document in one write, so a thread is never
- * seen half-filled. false = a thread of this mailbox already has one of the ids (nothing is kept).
+ * seen half-filled. 'duplicate' = a thread of this mailbox already has one of the ids; 'mailbox_gone' =
+ * the mailbox was removed while the conversation was being fetched. Nothing is kept in either case.
  */
-export async function insertThread(db: Db, thread: ThreadDoc, messages: ThreadMessageDoc[]): Promise<boolean> {
+export async function insertThread(
+  db: Db,
+  thread: ThreadDoc,
+  messages: ThreadMessageDoc[],
+): Promise<'stored' | 'duplicate' | 'mailbox_gone'> {
   const c = collections(db);
+  const { _id, userId, mailboxId } = thread;
+  const discard = async () => {
+    await c.threads.deleteOne({ _id, userId });
+    await c.threadMessages.deleteMany({ userId, threadId: _id });
+  };
   try {
     if (messages.length > 0) await c.threadMessages.insertMany(messages);
     await c.threads.insertOne(thread);
-    return true;
+    // Checked AFTER the insert: deleteMailbox removes the mailbox document before its threads, so a
+    // removal is either seen here or comes later and takes this thread with it.
+    if ((await c.mailboxes.countDocuments({ _id: mailboxId, userId }, { limit: 1 })) > 0) return 'stored';
+    await discard();
+    return 'mailbox_gone';
   } catch (err) {
-    await c.threadMessages.deleteMany({ userId: thread.userId, threadId: thread._id }).catch(() => {});
-    if (err instanceof MongoServerError && err.code === 11000) return false;
+    await discard().catch(() => {});
+    if (err instanceof MongoServerError && err.code === 11000) return 'duplicate';
     throw err;
   }
 }

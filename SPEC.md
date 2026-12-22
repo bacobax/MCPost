@@ -228,7 +228,7 @@ Details:
 - On Gmail the conversation is everything in `\All` with the flagged message's `X-GM-THRID`, **plus** whatever the header search finds there from those messages: Gmail can file a reply under another thread id (a changed subject, say), and §6.3 counts both links. If Gmail refuses the header search, the thread-id result is kept. If All Mail is hidden from IMAP, the header search over INBOX and Sent is used instead. Other folders (Archive, custom ones) aren't searched.
 - At most 200 messages are stored (the flagged one always among them), each with at most 50,000 characters of plain text; attachments aren't stored. A message in both INBOX and Sent counts once.
 - A conversation is **already tracked** when the Message-ID (or any id found during the backfill, or the Gmail thread id) is in a thread of that mailbox: `200` with that thread, unchanged. A new message is added by the watcher (§6.4), not by tracking again. The same conversation in two mailboxes is two threads.
-- A flagged message that isn't found is `404`, even if replies to it are. Provider failures are `422` / `502` as when reading. In all these cases nothing is stored.
+- A flagged message that isn't found is `404`, even if replies to it are. Provider failures are `422` / `502` as when reading. A mailbox removed while its backfill is running is also `404`. In all these cases nothing is stored.
 
 ### 6.3 Matching rule
 A new message belongs to a tracked thread when:

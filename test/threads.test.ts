@@ -37,6 +37,8 @@ describe('threads', () => {
   let opens = 0;
   let failWith: AppError | null = null;
   let refuseHeaderSearch = false;
+  /** Runs once while the bodies are being downloaded: what happens to the server during a backfill. */
+  let during: (() => Promise<unknown>) | null = null;
   const searched: Array<{ folder: string; by: 'ids' | 'gm' }> = [];
 
   const inFolder = (folder: string, uids: number[]) => mails.filter((m) => m.folder === folder && uids.includes(m.uid));
@@ -70,6 +72,9 @@ describe('threads', () => {
       }));
     },
     async contents(folder, uids) {
+      const hook = during;
+      during = null;
+      await hook?.();
       return inFolder(folder, uids).map((m) => ({
         uid: m.uid,
         from: [m.from ?? 'Ann <ann@x.test>'],
@@ -101,6 +106,7 @@ describe('threads', () => {
     opens = 0;
     failWith = null;
     refuseHeaderSearch = false;
+    during = null;
     searched.length = 0;
     await Promise.all(
       [c.users, c.apiTokens, c.mailboxes, c.threads, c.threadMessages].map((col) => col.deleteMany({})),
@@ -359,6 +365,17 @@ describe('threads', () => {
       expect((await call(mallory.headers, 'GET', `/threads?mailboxId=${box}`)).json()).toEqual({ items: [] });
       expect((await call(alice.headers, 'GET', `/threads/${id}`)).json()).toMatchObject({ status: 'active', messageCount: 3 });
     });
+  });
+
+  it('a mailbox removed while its conversation is being fetched leaves nothing behind: 404', async () => {
+    mails = conversation();
+    const u = await user('gone');
+    const box = await mailbox(u.headers);
+    during = () => call(u.headers, 'DELETE', `/mailboxes/${box}`);
+    expect((await track(u.headers, box, '<1@x>')).statusCode).toBe(404);
+    expect(await c.mailboxes.countDocuments()).toBe(0);
+    expect(await c.threads.countDocuments()).toBe(0);
+    expect(await c.threadMessages.countDocuments()).toBe(0);
   });
 
   describe('list, patch, delete', () => {

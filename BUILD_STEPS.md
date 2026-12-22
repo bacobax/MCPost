@@ -1,7 +1,7 @@
 # MCPost build steps
 
 The order is fixed in [CLAUDE.md](CLAUDE.md). [SPEC.md](SPEC.md) is the source of truth for what each step must do.
-Last updated after step 8 (425 Vitest tests).
+Last updated after step 8 (426 Vitest tests).
 
 | Step | What | Status | Commit |
 |---|---|---|---|

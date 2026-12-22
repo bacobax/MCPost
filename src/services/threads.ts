@@ -227,7 +227,9 @@ export function createThreadService(
       };
       const docs = messages.map((m) => ({ _id: new ObjectId(), threadId: thread._id, userId, mailboxId, ...m }));
 
-      if (!(await insertThread(db, thread, docs))) {
+      const stored = await insertThread(db, thread, docs);
+      if (stored === 'mailbox_gone') throw new AppError(404, 'not_found', 'Mailbox not found');
+      if (stored === 'duplicate') {
         // Another request tracked the same conversation in the meantime.
         const winner = await findThreadByIds(db, userId, mailboxId, { messageIds: conversation.knownIds, gmThreadId: conversation.gmThreadId });
         if (!winner) throw new AppError(409, 'conflict', 'This conversation changed while it was being tracked: try again');

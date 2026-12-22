@@ -86,7 +86,7 @@ export const threadRoutes: FastifyPluginAsyncZod = async (app) => {
    * Backfills earlier messages AND replies (References / In-Reply-To search over INBOX + Sent, or \All
    * and X-GM-THRID on Gmail). Rate-limited per user. (Starting the watcher comes with step 9.)
    * 201: ThreadSummary. Already tracked → 200 with the existing thread, unchanged.
-   * Errors: unknown mailbox or message → 404; 422 / 502 as when reading mail. Nothing is stored then.
+   * Errors: unknown mailbox or message → 404 (also a mailbox removed meanwhile); 422 / 502 as when reading mail. Nothing is stored then.
    */
   app.post(
     '/threads',
