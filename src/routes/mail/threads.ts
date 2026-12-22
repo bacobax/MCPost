@@ -2,8 +2,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { apiTokenContext } from '../../auth/context.js';
 import { idParams, objectIdString, toObjectId } from '../../lib/ids.js';
-import { rateLimitHook } from '../../plugins/rate-limit.js';
-import { MESSAGE_ID } from '../../services/threads.js';
+import { trackFields } from '../../lib/mail-input.js';
 
 /**
  * Tracked threads — SPEC §6. Auth: API token (guard in ./index.ts). The logic is in src/services/threads.ts.
@@ -40,9 +39,7 @@ const full = summary.extend({
   ),
 });
 
-const trackBody = z
-  .object({ mailboxId: objectIdString, messageId: z.string().trim().regex(MESSAGE_ID, 'must look like <id@host>') })
-  .strict();
+const trackBody = z.object(trackFields).strict();
 
 const patchBody = z
   .object({ status: z.enum(['active', 'paused']), unread: z.literal(false) })
@@ -92,13 +89,7 @@ export const threadRoutes: FastifyPluginAsyncZod = async (app) => {
     '/threads',
     {
       ...write,
-      preHandler: rateLimitHook(
-        app,
-        'threads-track',
-        app.config.rateLimit.authMax,
-        app.config.rateLimit.window,
-        (request) => request.user?.id.toHexString() ?? request.ip,
-      ),
+      preHandler: (request, reply) => app.limitTracking(request, reply),
       schema: { body: trackBody, response: { 200: summary, 201: summary } },
     },
     async (request, reply) => {

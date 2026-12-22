@@ -11,13 +11,13 @@ delete {
 }
 
 tests {
-  test("501 until implemented (SPEC §8)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("405: the server is stateless (SPEC §8)", function () {
+    expect(res.getStatus()).to.equal(405);
   });
 }
 
 docs {
   DELETE /mcp — SPEC §8
 
-  Ends the session named by the Mcp-Session-Id header.
+  405: there are no sessions to end.
 }

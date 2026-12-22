@@ -4,7 +4,7 @@ import type { AppConfig } from './config.js';
 import { ensureIndexes } from './db/collections.js';
 import { registerErrorHandling } from './lib/errors.js';
 import { mongoPlugin } from './plugins/mongo.js';
-import { registerRateLimit } from './plugins/rate-limit.js';
+import { createTrackingLimit, registerRateLimit } from './plugins/rate-limit.js';
 import { healthRoutes } from './routes/health.js';
 import { adminRoutes } from './routes/admin.js';
 import { authRoutes } from './routes/auth.js';
@@ -78,6 +78,7 @@ export async function buildApp(config: AppConfig, opts: BuildAppOptions = {}): P
   app.setSerializerCompiler(serializerCompiler);
 
   await registerRateLimit(app);
+  app.decorate('limitTracking', createTrackingLimit(app, config.rateLimit.authMax, config.rateLimit.window));
   await app.register(mongoPlugin, { uri: config.mongodbUri, timeoutMs: config.mongodbTimeoutMs });
   await ensureIndexes(app.mongo.db);
   app.decorate('authService', createAuthService(app.mongo.db, config, app.log));

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { apiTokenContext } from '../../auth/context.js';
 import { idParams, objectIdString, toObjectId } from '../../lib/ids.js';
 import { rateLimitHook } from '../../plugins/rate-limit.js';
+import { draftFields, draftPatchFields, hasChange, tooManyRecipients, withinRecipients } from '../../lib/mail-input.js';
 
 /**
  * Drafts — SPEC §5. Auth: API token (guard in ./index.ts). The logic is in src/services/drafts.ts.
@@ -11,16 +12,8 @@ import { rateLimitHook } from '../../plugins/rate-limit.js';
  * Draft shape: { id, mailboxId, to, cc, bcc, subject, text, inReplyTo, references, savedToProvider,
  *                status: 'draft' | 'sent', updatedAt, rendered }
  *   `rendered` = the draft as ready-to-copy text (headers + body).
- * Addresses are plain `user@host` (no display names), the subject is one line, and a draft has at most
- * 50 recipients in all: so no field can add a header line or a hidden recipient.
+ * What a draft may contain is in src/lib/mail-input.ts, shared with the MCP tools.
  */
-
-const MAX_RECIPIENTS = 50;
-const address = z.string().trim().pipe(z.email().max(254));
-const addresses = z.array(address).max(MAX_RECIPIENTS);
-const subject = z.string().max(500).refine((s) => !/[\r\n]/.test(s), 'must be one line');
-const text = z.string().max(200_000);
-const messageId = z.string().regex(/^<[^<>\s]{1,500}>$/, 'must look like <id@host>');
 
 const draftView = z.object({
   id: z.string(),
@@ -38,29 +31,13 @@ const draftView = z.object({
   rendered: z.string(),
 });
 
-const total = (b: { to?: string[] | undefined; cc?: string[] | undefined; bcc?: string[] | undefined }) =>
-  (b.to?.length ?? 0) + (b.cc?.length ?? 0) + (b.bcc?.length ?? 0) <= MAX_RECIPIENTS;
-const totalMsg = { message: `at most ${MAX_RECIPIENTS} recipients in all` };
-
-const createBody = z
-  .object({
-    to: addresses.min(1),
-    cc: addresses.default([]),
-    bcc: addresses.default([]),
-    subject,
-    text,
-    replyTo: z.object({ messageId }).strict().optional(),
-    saveToProvider: z.boolean().default(false),
-  })
-  .strict()
-  .refine(total, totalMsg);
+const createBody = z.object(draftFields).strict().refine(withinRecipients, tooManyRecipients);
 
 const patchBody = z
-  .object({ to: addresses.min(1), cc: addresses, bcc: addresses, subject, text })
-  .partial()
+  .object(draftPatchFields)
   .strict()
-  .refine((b) => Object.keys(b).length > 0, { message: 'send at least one field to change' })
-  .refine(total, totalMsg);
+  .refine(hasChange, { message: 'send at least one field to change' })
+  .refine(withinRecipients, tooManyRecipients);
 
 export const draftRoutes: FastifyPluginAsyncZod = async (app) => {
   const write = { config: { scope: 'drafts:write' as const } };

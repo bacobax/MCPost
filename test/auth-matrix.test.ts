@@ -144,9 +144,9 @@ describe('auth matrix', () => {
         const { statusCode } = await call(m, u, bearer(value));
         const label = `${m} ${u} with ${name}`;
         if (name === own[tier]) {
-          // Past the guard: whatever the handler says (200, 400, 404, 501) but never an auth refusal.
+          // Past the guard: whatever the handler says (200, 400, 404, 405) but never an auth refusal.
           expect([401, 403, 429], label).not.toContain(statusCode);
-          expect(statusCode === 501 || statusCode < 500, label).toBe(true);
+          expect(statusCode, label).toBeLessThan(500);
         } else {
           // The admin token on a user route is 403 (§1.1); everything else is 401.
           expect(statusCode, label).toBe(name === 'admin' && tier !== 'admin' ? 403 : 401);
@@ -168,7 +168,9 @@ describe('auth matrix', () => {
         expect(res.json()).toMatchObject({ error: 'insufficient_scope', scope: needed });
       }
     }
-    expect((await call(method, url, bearer(noScopes))).statusCode).toBe(needed === null ? 501 : 403);
+    const bare = await call(method, url, bearer(noScopes));
+    // /mcp answers its own 400 or 405: a token with no scope still reaches it, and finds no tools.
+    expect(needed === null ? [400, 405] : [403], key).toContain(bare.statusCode);
   });
 
   it('path variations never get past a guard', async () => {

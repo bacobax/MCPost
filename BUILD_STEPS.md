@@ -1,7 +1,7 @@
 # MCPost build steps
 
 The order is fixed in [CLAUDE.md](CLAUDE.md). [SPEC.md](SPEC.md) is the source of truth for what each step must do.
-Last updated after step 9 (448 Vitest tests).
+Last updated after step 10 (469 Vitest tests).
 
 | Step | What | Status | Commit |
 |---|---|---|---|
@@ -16,7 +16,7 @@ Last updated after step 9 (448 Vitest tests).
 
 | 8 | Threads | done | |
 | 9 | Watcher | done | |
-| 10 | MCP | todo | |
+| 10 | MCP | done | |
 
 ## Done
 
@@ -77,18 +77,17 @@ Fastify app and `buildApp`, MongoDB connection (the server won't start if it can
 - `src/services/watcher.ts`, `src/services/watch-source.ts`, `src/repositories/watch-state.ts`, `src/lib/events.ts`. Pause, untrack, mailbox removal and user disable stop it.
 - Tests use a fake source and a stand-in IMAP client. It has not been run against Gmail or Aruba: check by hand (track a thread, reply to it, then `GET /threads/:id`).
 
-## Next: step 10, MCP (SPEC §8)
-- `POST /mcp` on Streamable HTTP with `@modelcontextprotocol/sdk`, user API token only, scope checked per tool.
-- Tools: `list_mailboxes`, `list_messages`, `get_message`, the four draft tools, `track_thread`, `untrack_thread`, `list_threads`, `get_thread`.
-- No send tool, no mailbox registration, no token or admin tools. Email content in tool results is marked as untrusted data (SPEC §8.1).
-- Try it with `npx @modelcontextprotocol/inspector`; Bruno can't act as an MCP client.
+### Step 10: MCP (SPEC §8)
+- Stateless Streamable HTTP on `POST /mcp`, eleven tools, each behind its scope; `GET`/`DELETE` are 405.
+- Email content comes in its own block between random markers; results are capped; `track_thread` shares the `POST /threads` limit.
+- `src/routes/mcp.ts`, `src/mcp/server.ts`, `src/mcp/untrusted.ts`, `src/lib/mail-input.ts`. Tests use the SDK's client over `app.inject`; not yet tried with MCP Inspector or a real LLM client.
 
 ## Checklist for every step
 
 1. Read the SPEC section first.
 2. Vitest tests, including a test for any security rule touched.
-3. Switch the matching `stub` flags in `test/fixtures.ts`.
-4. Switch the Bruno requests from `501` to real statuses (no literal secrets in `.bru` files).
+3. Add the route to `test/fixtures.ts`.
+4. Keep the Bruno requests in step (no literal secrets in `.bru` files).
 5. Update the status lines in SPEC, README and `CLAUDE.md`.
 6. `npm run typecheck`, `npm test`, `graphify update .`.
 7. Ask before committing or pushing; stage explicit paths.

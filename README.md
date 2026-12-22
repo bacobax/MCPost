@@ -2,7 +2,7 @@
 
 A multi-user email server built with Fastify. It reads mail over IMAP, writes drafts, and tracks conversation threads. It has a REST API and an MCP endpoint for LLMs. The full design is in [SPEC.md](SPEC.md).
 
-**Status: step 9 of the build order.** Every route exists; the ones not built yet answer `501` and have their specification written as a comment above them in `src/routes/`. Working so far: the database connection, `GET /health`, rate limiting, the shared error format (SPEC §9), the admin token check, the admin routes for invites and users (SPEC §1.2), registration, login, refresh and logout (SPEC §1.2, §1.3), the account routes: profile, password change and API token management (SPEC §1.3, §1.4), the API token check for mail routes (SPEC §1.4), and mailboxes for **Gmail** and **Aruba** (SPEC §2, §3). Reading mail (`GET /messages`, `/mailboxes/:id/messages…`, SPEC §4) works too. Drafts and sending (SPEC §5) work too. Tracking conversations (`/threads`, SPEC §6) works too, and the watcher adds new mail to tracked threads as it arrives (SPEC §6.4). MCP is still a stub.
+**Status: all ten steps of the build order are done.** Each route's behaviour is written as a comment above its handler in `src/routes/`. Working: the database connection, `GET /health`, rate limiting, the shared error format (SPEC §9), the admin token check, the admin routes for invites and users (SPEC §1.2), registration, login, refresh and logout (SPEC §1.2, §1.3), the account routes: profile, password change and API token management (SPEC §1.3, §1.4), the API token check for mail routes (SPEC §1.4), and mailboxes for **Gmail** and **Aruba** (SPEC §2, §3). Reading mail (`GET /messages`, `/mailboxes/:id/messages…`, SPEC §4) works too. Drafts and sending (SPEC §5) work too. Tracking conversations (`/threads`, SPEC §6) works too, and the watcher adds new mail to tracked threads as it arrives (SPEC §6.4). The MCP endpoint (SPEC §8) offers the same features to an LLM, without sending.
 
 ## Setup
 
@@ -63,6 +63,8 @@ Bruno can't act as a real MCP client. Use MCP Inspector for `/mcp`:
 ```bash
 npx @modelcontextprotocol/inspector
 ```
+
+Choose the **Streamable HTTP** transport, the URL `http://127.0.0.1:3000/mcp`, and add the header `Authorization: Bearer mcp_…` with an LLM token (Bruno: Me / Create LLM API token). If Inspector connects from the browser itself instead of through its proxy, the server refuses it (`403`).
 
 ## Database
 

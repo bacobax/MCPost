@@ -10,6 +10,10 @@ post {
   auth: inherit
 }
 
+headers {
+  accept: application/json, text/event-stream
+}
+
 body:json {
   {
     "jsonrpc": "2.0",
@@ -27,8 +31,9 @@ body:json {
 }
 
 tests {
-  test("501 until implemented (SPEC §8)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("200 with the server's name", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().result.serverInfo.name).to.equal("mcpost");
   });
 }
 

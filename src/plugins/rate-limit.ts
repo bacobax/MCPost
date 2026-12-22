@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyRequest, onRequestAsyncHookHandler } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest, onRequestAsyncHookHandler } from 'fastify';
 import rateLimit from '@fastify/rate-limit';
 import { AppError } from '../lib/errors.js';
 
@@ -38,4 +38,20 @@ export function rateLimitHook(
     timeWindow,
     ...(keyGenerator ? { keyGenerator } : {}),
   }) as unknown as onRequestAsyncHookHandler;
+}
+
+/**
+ * Tracking a conversation costs the provider several searches and downloads, so it is limited per user.
+ * One counter for `POST /threads` and the MCP tool `track_thread`: create it once, after the plugin.
+ */
+export function createTrackingLimit(app: FastifyInstance, max: number, timeWindow: string): (request: FastifyRequest, reply?: FastifyReply) => Promise<void> {
+  const check = app.createRateLimit({ max, timeWindow, keyGenerator: (request) => request.user?.id.toHexString() ?? request.ip });
+  return async (request, reply) => {
+    const result = await check(request);
+    if (!result.isAllowed && result.isExceeded) {
+      const after = `${result.ttlInSeconds} seconds`;
+      void reply?.header('retry-after', result.ttlInSeconds);
+      throw new AppError(429, 'rate_limited', `Too many requests, retry in ${after}`, { retryAfter: after });
+    }
+  };
 }

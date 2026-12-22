@@ -274,7 +274,8 @@ Later: a pluggable `Notifier` interface, a channel per user (webhook, email, ntf
 
 ## 8. MCP endpoint
 
-- `POST /mcp` uses the **Streamable HTTP** transport from `@modelcontextprotocol/sdk`.
+- `POST /mcp` uses the **Streamable HTTP** transport from `@modelcontextprotocol/sdk`, **stateless**: no `Mcp-Session-Id`, so the token is checked on every request. `GET` and `DELETE` are `405`.
+- One JSON-RPC message per request: batches are `400`. A request with an `Origin` header, which only web pages send, is `403`.
 - Auth: `Authorization: Bearer mcp_…`, a user API token. The admin token gets `403`.
 - Tools, each checked against the token's scopes:
 
@@ -289,9 +290,15 @@ Later: a pluggable `Notifier` interface, a channel per user (webhook, email, ntf
 
 No send tool, no mailbox registration, no token or admin tools.
 
+- A token is offered only the tools its scopes allow, and each call checks the scope again.
+- Inputs are checked like the REST ones (the same draft and tracking rules). `track_thread` counts against the same per-user limit as `POST /threads`.
+- Tool errors are results with `isError`; internal details are never included. Errors from MCPost are `{ error, message }`; invalid arguments and unknown (or not allowed) tools get the SDK's own text.
+- `get_message` never marks a message read. There is no tool to pause a thread or mark it read.
+- Results are bounded: a message text is cut at 20,000 characters and all texts of one result at 200,000 (`truncated: true`); `list_drafts` returns `limit` drafts (default 20, max 100) without `rendered`, `list_threads` `limit` threads (default 50), `get_thread` the newest `limit` messages (default 30), and each says the `total`.
+
 ### 8.1 Email content is untrusted
 Anyone in the world can write the emails an LLM reads, so they may contain prompt injection. To limit the damage:
-- tool results mark email content clearly as untrusted data, with a separate field and delimiters;
+- tool results mark email content clearly as untrusted data: the server's own fields (ids, status, counts) come in one block, everything taken from mail in a second one, between markers with a random part that an email can't guess. The server's `instructions` tell the model the same;
 - the LLM can't send, so the worst it can do is write a bad draft, which a person reviews before sending (including its recipients);
 - the LLM can't widen its own rights (§1.4).
 

@@ -11,13 +11,13 @@ get {
 }
 
 tests {
-  test("501 until implemented (SPEC §8)", function () {
-    expect(res.getStatus()).to.equal(501);
+  test("405: the server is stateless (SPEC §8)", function () {
+    expect(res.getStatus()).to.equal(405);
   });
 }
 
 docs {
   GET /mcp — SPEC §8
 
-  Optional SSE stream for server → client messages.
+  405: there is no server → client stream without sessions.
 }

@@ -205,7 +205,7 @@ describe('requireApiToken', () => {
       const alice = await aliceWith(['threads:read']);
       for (const method of ['POST', 'GET', 'DELETE'] as const) {
         const res = await app.inject({ method, url: '/mcp', headers: bearer(alice.token) });
-        expect(res.statusCode, method).toBe(501); // the stub: the guard let it through
+        expect(res.statusCode, method).toBe(method === 'POST' ? 400 : 405); // the guard let it through
       }
       expect((await app.inject({ method: 'POST', url: '/mcp' })).statusCode).toBe(401);
     });
