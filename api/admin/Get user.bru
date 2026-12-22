@@ -1,0 +1,21 @@
+meta {
+  name: Get user
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{baseUrl}}/admin/users/{{userId}}
+  auth: inherit
+}
+
+tests {
+  test("returns 200 or 404", function () {
+    expect(res.getStatus()).to.be.oneOf([200, 404]);
+  });
+}
+
+docs {
+  GET /admin/users/:id — SPEC §1.2, §1.5: the user with their mailboxes and API tokens, never secrets.
+  Unknown id → 404 (also when `userId` isn't set to a real user).
+}

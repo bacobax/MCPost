@@ -109,3 +109,8 @@ export async function releaseInvite(db: Db, inviteId: ObjectId, userId: ObjectId
     { $set: { usedAt: null, usedBy: null } },
   );
 }
+
+/** Removes an invite for good, whatever its status. An open code stops working. */
+export async function deleteInvite(db: Db, id: ObjectId): Promise<boolean> {
+  return (await collections(db).invites.deleteOne({ _id: id })).deletedCount === 1;
+}

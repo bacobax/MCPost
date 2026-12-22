@@ -1,4 +1,4 @@
-import type { Db, ObjectId } from 'mongodb';
+import type { Collection, Db, ObjectId } from 'mongodb';
 import { collections, type UserDoc } from '../db/collections.js';
 
 /** Users — SPEC §1.2, §1.3. */
@@ -97,4 +97,27 @@ export async function setPasswordHash(db: Db, id: ObjectId, passwordHash: string
 export async function isUserActive(db: Db, id: ObjectId): Promise<boolean> {
   const doc = await collections(db).users.findOne({ _id: id }, { projection: { disabled: 1 } });
   return doc !== null && !doc.disabled;
+}
+
+/** One user's basic information, or null. No password hash is read. */
+export async function findUser(db: Db, id: ObjectId): Promise<UserView | null> {
+  const doc = await collections(db).users.findOne({ _id: id }, { projection: VIEW_PROJECTION });
+  return doc ? toView(doc) : null;
+}
+
+export async function countUserContent(db: Db, userId: ObjectId): Promise<{ drafts: number; threads: number }> {
+  const c = collections(db);
+  const [drafts, threads] = await Promise.all([c.drafts.countDocuments({ userId }), c.threads.countDocuments({ userId })]);
+  return { drafts, threads };
+}
+
+/** Everything stored under the user, then the user. The user goes last, so a failed delete can be run again. */
+export async function deleteUserData(db: Db, userId: ObjectId): Promise<void> {
+  const c = collections(db);
+  await Promise.all(
+    [c.sessions, c.apiTokens, c.mailboxes, c.drafts, c.threads, c.threadMessages, c.watchState].map((collection) =>
+      (collection as unknown as Collection<{ userId: ObjectId }>).deleteMany({ userId }),
+    ),
+  );
+  await c.users.deleteOne({ _id: userId });
 }

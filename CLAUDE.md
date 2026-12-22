@@ -6,6 +6,8 @@ MCPost is a multi-user email server (Fastify + TypeScript, ESM) that reads mail 
 
 Build order (one step at a time, each with Vitest tests, Bruno requests with real statuses, and SPEC kept in step): 0 foundation → 1 admin → 2 auth (register/login/refresh/logout) → 3 `/me` + API tokens → 4 `requireApiToken` → 5 mailboxes → 6 reading mail → 7 drafts → 8 threads → 9 watcher → 10 MCP.
 
+The web app (SPEC §1.7) is in [web/](web/) (React + Vite, its own package.json and tsconfig), served under `/app/` by [src/routes/web.ts](src/routes/web.ts) when `web/dist` exists (`npm run build:web`). It only uses the public API; [web/src/api.ts](web/src/api.ts) holds all token handling. Test apps don't serve it (`webRoot: ''`). The admin's delete and user-detail logic is [src/services/user-admin.ts](src/services/user-admin.ts); deleting a user removes mailboxes before sweeping, so watchers can be stopped.
+
 **[SPEC.md](SPEC.md) is the source of truth.** Read the relevant section before building or changing a route. Handlers and tests cite sections as `§1.4` and so on; keep those references accurate.
 
 ## Commands

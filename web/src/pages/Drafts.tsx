@@ -1,0 +1,326 @@
+import { useEffect, useState } from 'react';
+import { mail } from '../api.js';
+import type { Draft, Mailbox, Reply } from '../types.js';
+import { Alert, Confirm, Field, Page, mayLeave, notify, setUnsaved, useAction, useLoad, when } from '../ui.js';
+
+const MAX_RECIPIENTS = 50;
+const split = (value: string) =>
+  value
+    .split(',')
+    .map((a) => a.trim())
+    .filter(Boolean);
+
+interface Form {
+  mailboxId: string;
+  to: string;
+  cc: string;
+  bcc: string;
+  subject: string;
+  text: string;
+  keep: boolean;
+}
+
+const formOf = (d: Draft): Form => ({
+  mailboxId: d.mailboxId,
+  to: d.to.join(', '),
+  cc: d.cc.join(', '),
+  bcc: d.bcc.join(', '),
+  subject: d.subject,
+  text: d.text,
+  keep: d.savedToProvider,
+});
+
+const blank = (reply?: Reply | null): Form => ({
+  mailboxId: reply?.mailboxId ?? '',
+  to: reply?.to ?? '',
+  cc: '',
+  bcc: '',
+  subject: reply?.subject ?? '',
+  text: '',
+  keep: false,
+});
+
+export function Drafts({ reply, startNew, onReplyUsed }: { reply: Reply | null; startNew: boolean; onReplyUsed: () => void }) {
+  /** A draft id, or 'new'. */
+  const [selected, setSelected] = useState<string | undefined>(reply || startNew ? 'new' : undefined);
+  const [replying, setReplying] = useState(reply);
+  /** Bumped only when the person moves to another draft, so saving and sending keep the same editor. */
+  const [editor, setEditor] = useState(0);
+  /** What the last save returned, and what was deleted: shown before the list has reloaded. */
+  const [latest, setLatest] = useState<Draft>();
+  const [deleted, setDeleted] = useState<string[]>([]);
+  // Read once: coming back to this screen later shouldn't open the same reply again.
+  useEffect(onReplyUsed, []);
+
+  const list = useLoad(async () => {
+    const [drafts, mailboxes] = await Promise.all([
+      mail<{ items: Draft[] }>('GET', '/drafts'),
+      mail<{ items: Mailbox[] }>('GET', '/mailboxes'),
+    ]);
+    return { drafts: drafts.items, mailboxes: mailboxes.items };
+  }, 'drafts');
+
+  const loaded = list.data?.drafts ?? [];
+  const merged =
+    latest && !loaded.some((d) => d.id === latest.id)
+      ? [latest, ...loaded]
+      : loaded.map((d) => (d.id === latest?.id && latest.updatedAt >= d.updatedAt ? latest : d));
+  const drafts = merged.filter((d) => !deleted.includes(d.id));
+  const draft = selected === 'new' ? undefined : (drafts.find((d) => d.id === selected) ?? drafts[0]);
+  const isNew = selected === 'new';
+  useEffect(() => {
+    if (selected === undefined && draft) setSelected(draft.id);
+  }, [selected, draft?.id]);
+
+  return (
+    <Page
+      title="Drafts"
+      subtitle="Nothing is sent until you press Send"
+      actions={
+        <button type="button" onClick={() => mayLeave() && (setReplying(null), setSelected('new'), setEditor((n) => n + 1))}>
+          New draft
+        </button>
+      }
+    >
+      <Alert>{list.error}</Alert>
+      {list.data && !isNew && drafts.length === 0 && <p className="empty muted">No drafts yet.</p>}
+      {list.data && (isNew || draft) && (
+        <div className="split">
+          <div className="list">
+            {isNew && (
+              <button type="button" aria-current>
+                <span className="subject">New draft</span>
+                <span className="muted small">Not saved yet</span>
+              </button>
+            )}
+            {drafts.map((d) => (
+              <button type="button" key={d.id} aria-current={d.id === draft?.id} onClick={() => d.id !== draft?.id && mayLeave() && (setSelected(d.id), setEditor((n) => n + 1))}>
+                <span className="line">
+                  <span className="who">To {d.to.join(', ')}</span>
+                  <span className="muted small">{when(d.updatedAt)}</span>
+                </span>
+                <span className="subject">{d.subject || '(no subject)'}</span>
+                <span className="muted small">
+                  {d.status === 'sent' ? 'Sent' : d.savedToProvider ? 'Copy in mailbox Drafts' : 'Only in MCPost'}
+                </span>
+              </button>
+            ))}
+          </div>
+          <Editor
+            key={editor}
+            draft={draft}
+            reply={isNew ? replying : null}
+            mailboxes={list.data.mailboxes}
+            onSaved={(next) => {
+              setReplying(null);
+              setLatest(next);
+              setSelected(next.id);
+              list.reload();
+            }}
+            onDeleted={(id) => {
+              setDeleted((ids) => [...ids, id]);
+              setSelected(undefined);
+              setEditor((n) => n + 1);
+              list.reload();
+            }}
+          />
+        </div>
+      )}
+    </Page>
+  );
+}
+
+function Editor(props: {
+  draft: Draft | undefined;
+  reply: Reply | null;
+  mailboxes: Mailbox[];
+  onSaved: (draft: Draft) => void;
+  onDeleted: (id: string) => void;
+}) {
+  const { draft } = props;
+  const [saved, setSaved] = useState(draft);
+  const [form, setForm] = useState<Form>(() => (draft ? formOf(draft) : blank(props.reply)));
+  const [confirming, setConfirming] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const action = useAction();
+
+  const mailboxId = form.mailboxId || props.mailboxes[0]?.id || '';
+  const count = split(form.to).length + split(form.cc).length + split(form.bcc).length;
+  const sent = saved?.status === 'sent';
+  const dirty = !saved || JSON.stringify(formOf(saved)) !== JSON.stringify(form);
+
+  // What leaving now would lose: a change to a saved draft, or text typed into a new one.
+  const start = saved ? formOf(saved) : blank(props.reply);
+  const edited = !sent && (['to', 'cc', 'bcc', 'subject', 'text'] as const).some((k) => form[k] !== start[k]);
+  useEffect(() => {
+    setUnsaved(edited);
+    return () => setUnsaved(false);
+  }, [edited]);
+
+  const change = (patch: Partial<Form>) => {
+    setForm({ ...form, ...patch });
+    setConfirming(false);
+    setCopied(false);
+  };
+
+  /** Saves what is on screen, so that what gets sent or copied is exactly what was read. */
+  const save = async (): Promise<Draft> => {
+    if (saved && !dirty) return saved;
+    const fields = {
+      to: split(form.to),
+      cc: split(form.cc),
+      bcc: split(form.bcc),
+      subject: form.subject,
+      text: form.text,
+    };
+    const next = saved
+      ? await mail<Draft>('PATCH', `/drafts/${saved.id}`, fields)
+      : await mail<Draft>('POST', `/mailboxes/${mailboxId}/drafts`, {
+          ...fields,
+          saveToProvider: form.keep,
+          ...(props.reply?.messageId ? { replyTo: { messageId: props.reply.messageId } } : {}),
+        });
+    setSaved(next);
+    setForm(formOf(next));
+    return next;
+  };
+
+  if (props.mailboxes.length === 0) {
+    return (
+      <div className="detail">
+        <p>
+          Connect a mailbox first: <a href="#/mailboxes">Mailboxes</a>.
+        </p>
+      </div>
+    );
+  }
+
+  const input = (name: 'to' | 'cc' | 'bcc' | 'subject', label: string) => (
+    <Field label={label}>
+      <input value={form[name]} disabled={sent} onChange={(e) => change({ [name]: e.target.value })} />
+    </Field>
+  );
+
+  return (
+    <div className="detail">
+      {saved ? (
+        <span className="muted small">From {props.mailboxes.find((m) => m.id === saved.mailboxId)?.address}</span>
+      ) : (
+        <>
+          <Field label="From mailbox">
+            <select value={mailboxId} onChange={(e) => change({ mailboxId: e.target.value })}>
+              {props.mailboxes.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.address}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <label className="check">
+            <input type="checkbox" checked={form.keep} onChange={(e) => change({ keep: e.target.checked })} />
+            <span>Also keep a copy in the mailbox’s Drafts folder</span>
+          </label>
+        </>
+      )}
+      {sent && (
+        <div className="notice" role="status">
+          Sent. It can no longer be edited.
+        </div>
+      )}
+      {input('to', 'To (separate addresses with commas)')}
+      {input('cc', 'Cc')}
+      {input('bcc', 'Bcc')}
+      <span className="muted small">
+        {count} of {MAX_RECIPIENTS} recipients
+      </span>
+      {input('subject', 'Subject')}
+      <Field label="Message">
+        <textarea rows={10} value={form.text} disabled={sent} onChange={(e) => change({ text: e.target.value })} />
+      </Field>
+      <Alert>{action.error}</Alert>
+      {confirming && (
+        <div className="notice warn" role="alert">
+          <strong>Send this? It can’t be unsent.</strong>
+          <span>To: {form.to}</span>
+          <span>Cc: {form.cc || 'nobody'}</span>
+          <span>Bcc: {form.bcc || 'nobody'}</span>
+          <div className="row">
+            <button
+              type="button"
+              className="primary"
+              disabled={action.busy}
+              onClick={() =>
+                void action.run(async () => {
+                  setConfirming(false);
+                  const next = await save();
+                  // Shown as saved even if sending fails, so a retry doesn't make a second draft.
+                  props.onSaved(next);
+                  await mail('POST', `/drafts/${next.id}/send`);
+                  setSaved({ ...next, status: 'sent' });
+                  props.onSaved({ ...next, status: 'sent' });
+                  notify('Sent');
+                })
+              }
+            >
+              Yes, send it
+            </button>
+            <button type="button" onClick={() => setConfirming(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+      {!sent && !confirming && (
+        <div className="line">
+          <div className="row">
+            <button
+              type="button"
+              disabled={action.busy || !dirty}
+              onClick={() => void action.run(async () => (props.onSaved(await save()), notify('Draft saved')))}
+            >
+              Save
+            </button>
+            {saved && !dirty && (
+              <button type="button" onClick={() => void navigator.clipboard.writeText(saved.rendered).then(() => setCopied(true))}>
+                {copied ? 'Copied' : 'Copy as text'}
+              </button>
+            )}
+            {saved && (
+              <Confirm
+                label="Delete"
+                confirm="Delete draft"
+                disabled={action.busy}
+                onConfirm={() =>
+                  void action.run(async () => {
+                    await mail('DELETE', `/drafts/${saved.id}`);
+                    props.onDeleted(saved.id);
+                    notify('Draft deleted');
+                  })
+                }
+              />
+            )}
+          </div>
+          <button type="button" className="primary" disabled={action.busy || !split(form.to).length} onClick={() => setConfirming(true)}>
+            Send…
+          </button>
+        </div>
+      )}
+      {sent && saved && (
+        <div>
+          <Confirm
+            label="Delete"
+            confirm="Delete draft"
+            disabled={action.busy}
+            onConfirm={() =>
+              void action.run(async () => {
+                await mail('DELETE', `/drafts/${saved.id}`);
+                props.onDeleted(saved.id);
+                    notify('Draft deleted');
+              })
+            }
+          />
+        </div>
+      )}
+    </div>
+  );
+}

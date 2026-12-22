@@ -1,0 +1,72 @@
+/** Response shapes, as documented above each handler in src/routes/. */
+export interface Mailbox {
+  id: string;
+  provider: 'gmail' | 'aruba';
+  address: string;
+  label: string | null;
+  watching: boolean;
+}
+
+export interface Summary {
+  mailboxId: string;
+  folder: string;
+  uid: number;
+  messageId: string | null;
+  from: string[];
+  subject: string;
+  date: string | null;
+  seen: boolean;
+}
+
+export interface Message extends Summary {
+  to: string[];
+  text: string;
+  attachments: { filename: string | null; contentType: string; size: number }[];
+}
+
+export interface ThreadSummary {
+  id: string;
+  subject: string;
+  participants: string[];
+  status: 'active' | 'paused';
+  unread: boolean;
+  messageCount: number;
+  lastActivityAt: string;
+  mailboxId: string;
+}
+
+export interface Thread extends ThreadSummary {
+  messages: { messageId: string | null; from: string[]; to: string[]; date: string | null; subject: string; text: string }[];
+}
+
+export interface Draft {
+  id: string;
+  mailboxId: string;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  text: string;
+  savedToProvider: boolean;
+  status: 'draft' | 'sent';
+  updatedAt: string;
+  rendered: string;
+}
+
+export interface ApiToken {
+  id: string;
+  name: string;
+  scopes: string[];
+  prefix: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+  revokedAt: string | null;
+}
+
+/** What "Reply as draft" hands to the drafts screen. */
+export interface Reply {
+  mailboxId: string;
+  to: string;
+  subject: string;
+  messageId: string | null;
+}

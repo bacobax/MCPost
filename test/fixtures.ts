@@ -10,6 +10,8 @@ export const ROUTES: Array<[method: string, url: string, spec: string, guard: Gu
   ['DELETE', '/admin/invites/0123456789abcdef01234567', '§1.2', 'admin'],
   ['GET', '/admin/users', '§1.2', 'admin'],
   ['PATCH', '/admin/users/0123456789abcdef01234567', '§1.2', 'admin'],
+  ['GET', '/admin/users/0123456789abcdef01234567', '§1.2', 'admin'],
+  ['DELETE', '/admin/users/0123456789abcdef01234567', '§1.2', 'admin'],
   // auth — §1.2, §1.3
   ['POST', '/auth/register', '§1.2', 'public'],
   ['POST', '/auth/login', '§1.3', 'public'],

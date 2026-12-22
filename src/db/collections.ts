@@ -199,7 +199,7 @@ export function collections(db: Db): Collections {
 
 /**
  * Creates the indexes the app relies on. Idempotent: safe to run on every startup.
- * No TTL index on invites: expired and used invites stay, so the admin can see their history.
+ * No TTL index on invites: expired and used invites stay until the admin deletes them, so their history can be seen.
  */
 export async function ensureIndexes(db: Db): Promise<void> {
   const c = collections(db);

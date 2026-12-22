@@ -1,0 +1,37 @@
+meta {
+  name: Login (cookie)
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/auth/login
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "username": "{{username}}",
+    "password": "{{password}}",
+    "cookie": true
+  }
+}
+
+tests {
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("keeps the refresh token out of the body", function () {
+    expect(res.getBody().refreshToken).to.equal(undefined);
+    expect(String(res.getHeader("set-cookie"))).to.include("HttpOnly");
+  });
+}
+
+docs {
+  POST /auth/login with cookie: true — SPEC §1.3 (what the web app does).
+
+  200 { accessToken, expiresIn }; the refresh token is set as the HttpOnly cookie `mcpost_rt`.
+  Its session is left to expire. Rotation and logout in cookie mode are covered by
+  test/auth-cookie.test.ts.
+}

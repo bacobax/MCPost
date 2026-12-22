@@ -1,0 +1,11 @@
+# Only what the Dockerfile copies reaches the build: no secrets, no local data.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.build.json
+!src
+!web
+web/node_modules
+web/dist
+**/.env*

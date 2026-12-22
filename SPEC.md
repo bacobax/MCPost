@@ -37,6 +37,7 @@ New users never see the admin token.
 Rules:
 - **Username:** trimmed and lowercased, then 3–32 characters from `a-z 0-9 . _ -`. Unique, so `Alice` and `alice` are the same user. Login applies the same trimming and lowercasing.
 - **Password:** 12–256 characters, stored as an **argon2id** hash (19 MiB, 2 passes by default).
+- **Deleting:** the admin can delete an invite for good, whatever its status (`DELETE /admin/invites/:id?permanent=true`), and a user (`DELETE /admin/users/:id`). Deleting a user removes their sessions, API tokens, mailboxes with stored credentials, drafts and tracked threads, stops their watchers and frees the username; nothing changes at the mail providers. A mailbox whose login test finishes after the account was disabled or deleted is not kept.
 - **Order:** the invite is checked and used up first, in one atomic write, then the user is created. So someone without a valid invite can't find out which usernames exist, and two registrations racing on one invite can't both succeed. If the username is taken, the invite is given back and stays usable.
 - **Errors:** bad, used, revoked or expired invite → `400 invalid_invite`; username taken → `409 username_taken`.
 
@@ -49,6 +50,7 @@ Rules:
   - Two refreshes sent at the same moment with one token count as reuse too: at most one gets tokens, and those are revoked straight away.
   - Unknown, expired or revoked tokens, and tokens of a disabled user, → `401 invalid_refresh_token`.
 - `POST /auth/logout` revokes the refresh token's whole family and answers 204, even for an unknown token. The access token stays valid until it expires (at most 15 min); `/me` rejects access tokens whose family was revoked, or whose user is disabled, on every request, so logout, a password change and disabling a user take effect at once.
+- **Cookie mode, for browsers.** `login` with `cookie: true` puts the refresh token in a cookie (`mcpost_rt`; `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/auth`, lasting as long as the token) and leaves it out of the response, so page scripts can never read it. `refresh` and `logout` with the body `{ "cookie": true }` use that cookie; `refresh` replaces it and `logout` clears it. API clients keep sending `refreshToken` in the body. The web app must send one refresh at a time, also across tabs, because a double use counts as reuse.
 - Session tokens are only for account management (`/me/*`): changing the password and managing API tokens. **They can't call mail routes or `/mcp`.**
 - `/me/*` accepts only an access token. The admin token gets `403` (§1.1); an API token, a refresh token, a forged, expired or malformed JWT, or no token gets `401`. On every request the user must exist and be enabled, and the token's session family must still have a live refresh token.
 - `POST /me/password` needs the current password (wrong → `401 invalid_credentials`) and a new one that follows the register rule (12–256 characters). It revokes every **other** session of the user and keeps the caller's. API tokens are not touched. It is rate-limited like `/auth/*`, because a stolen access token could otherwise be used to guess the current password.
@@ -89,14 +91,18 @@ The **LLM preset** gives `mail:read`, `drafts:write`, `threads:read` and `thread
 ### 1.5 Ownership
 Every mailbox, draft and thread has a `userId`. Every query is filtered by the caller's `userId`. If a resource belongs to someone else, the server answers `404`, not `403`, so it doesn't reveal that the resource exists.
 
+The one exception is the admin, who can see for each user (`GET /admin/users/:id`) the mailbox addresses, the API tokens' names, scopes and dates, and how many drafts and tracked threads there are. Never a credential, a token value or any mail.
+
 ### 1.6 Admin, auth and account endpoints
 
 | Endpoint | Credential | Purpose |
 |---|---|---|
 | `POST /admin/invites` | Admin token | Create an invite code (shown once) |
 | `GET /admin/invites` | Admin token | List invites and their status, never the codes |
-| `DELETE /admin/invites/:id` | Admin token | Revoke an unused invite |
+| `DELETE /admin/invites/:id` | Admin token | Revoke an unused invite; `?permanent=true` deletes any invite |
 | `GET /admin/users` | Admin token | List users |
+| `GET /admin/users/:id` | Admin token | One user with their mailboxes and API tokens (§1.5) |
+| `DELETE /admin/users/:id` | Admin token | Delete a user and everything stored for them |
 | `PATCH /admin/users/:id` | Admin token | Disable or enable a user. Disabling revokes their sessions and API tokens. |
 | `POST /auth/register` | Invite code | Create an account |
 | `POST /auth/login` | Username + password | Get session tokens |
@@ -114,6 +120,18 @@ Conventions for all routes:
 - Resource ids are 24-character hex strings (MongoDB ObjectIds). A malformed id gives `400 validation_failed`; an unknown one gives `404 not_found`.
 - List endpoints return `{ "items": [...] }`.
 - Dates are ISO 8601 strings in UTC.
+
+### 1.7 Web app
+A browser front end (`web/`, React, built with Vite) served by the same process under `/app/`; `/` redirects there. Same origin, so no CORS. It uses only the public API, with no rights of its own.
+
+- **Tokens.** The refresh token stays in the `HttpOnly` cookie (§1.3). The access token is kept in memory.
+- **Mail routes** need an API token (§1.4), so after sign-in the app creates one for the tab: name `Web app`, every scope, expiring after 12 hours. The value is kept in memory only; the browser stores its id, to rotate it after a reload. Sign-out revokes the web tokens of that browser **before** `/auth/logout`, because `/me` refuses afterwards.
+- **Admin screen** (`/app/#/admin`): the admin token is typed in, kept in memory only and forgotten on reload. It needs `ADMIN_ROUTES_ENABLED`.
+- **Inbox** works like a desktop mail client: a list of mailboxes, the messages grouped by mailbox address, and the open message. It loads the newest 30 messages of each mailbox separately, so a busy or failing mailbox doesn't hide another. The filter box searches only what is loaded. Only INBOX is shown.
+- **Admin screen** lists users and invites with status filters and optional grouping, shows one user's mailboxes and tokens (§1.5), and can delete both for good (§1.2). Deleting a user asks for the username.
+- Dark theme only.
+- Email content is shown as text, never as HTML (§8.1). The pages are sent with a Content-Security-Policy that allows only this origin, so no inline script and no framing.
+- Routing uses the URL fragment (`/app/#/drafts`), because the API owns the plain paths.
 
 ---
 
@@ -365,6 +383,7 @@ The data layer sits behind repository interfaces, so another database could repl
 - **mongodb** driver
 - **@node-rs/argon2** (argon2id, prebuilt, no install script), **jose** (JWT)
 - Tests: **vitest**
+- **Web app (§1.7):** React, built with Vite, served by `@fastify/static`.
 
 ---
 
@@ -389,4 +408,4 @@ Because the watcher holds IMAP IDLE connections open, the server **must run all 
 - Sending from MCP or LLMs
 - OAuth2 login with Google
 - Downloading attachments, and attachments on drafts
-- A web interface
+- In the web app: searching, deleting or archiving mail, paging, and downloading attachments

@@ -6,6 +6,7 @@ import { registerErrorHandling } from './lib/errors.js';
 import { mongoPlugin } from './plugins/mongo.js';
 import { createTrackingLimit, registerRateLimit } from './plugins/rate-limit.js';
 import { healthRoutes } from './routes/health.js';
+import { webRoutes } from './routes/web.js';
 import { adminRoutes } from './routes/admin.js';
 import { authRoutes } from './routes/auth.js';
 import { meRoutes } from './routes/me.js';
@@ -37,6 +38,8 @@ export interface BuildAppOptions {
   threadSource?: ThreadSource;
   /** The long-lived IMAP connections of the watcher (SPEC §6.4). Tests pass a fake. */
   watchSource?: WatchSource;
+  /** Folder of the built web app (SPEC §1.7). Default: web/dist. Tests point it away, so a local build changes nothing. */
+  webRoot?: string;
 }
 
 /**
@@ -109,6 +112,7 @@ export async function buildApp(config: AppConfig, opts: BuildAppOptions = {}): P
   app.decorateRequest('token', null);
 
   await app.register(healthRoutes);
+  await app.register(webRoutes, opts.webRoot === undefined ? {} : { root: opts.webRoot });
   if (config.adminRoutesEnabled) {
     await app.register(adminRoutes, { prefix: '/admin' });
   }

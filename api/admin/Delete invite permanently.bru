@@ -1,0 +1,24 @@
+meta {
+  name: Delete invite permanently
+  type: http
+  seq: 9
+}
+
+delete {
+  url: {{baseUrl}}/admin/invites/{{revokeInviteId}}?permanent=true
+  auth: inherit
+}
+
+params:query {
+  permanent: true
+}
+
+tests {
+  test("returns 204", function () {
+    expect(res.getStatus()).to.equal(204);
+  });
+}
+
+docs {
+  DELETE /admin/invites/:id?permanent=true — SPEC §1.2. Deletes the invite this run created and revoked.
+}

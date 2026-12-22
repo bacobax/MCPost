@@ -41,6 +41,15 @@ api/                Bruno collection
 scripts/bru.mjs     command-line runner for the Bruno collection
 ```
 
+## Web app
+
+```bash
+npm run build:web        # installs web/ and builds it to web/dist
+npm run dev              # then open http://localhost:3000/app/
+```
+
+The server serves `web/dist` under `/app/` when it exists (restart after the first build). While working on the UI, `npm --prefix web run dev` reloads on save and forwards API calls to port 3000. The sign-in cookie is `Secure`: browsers accept it on `localhost`, but over a network you need HTTPS, and Safari needs it even on `localhost`.
+
 ## Bruno
 
 Open `api/` as a collection in the Bruno app and select the **local** environment. The `.bru` files are shared on purpose (they are the API documentation and the test suite behind `npm run api:test`), so keep your own values out of them: don't type a real username, password or invite code into a request body or into `local`. For personal values, clone `local` into an environment named **personal** (`api/environments/personal.bru`, git-ignored) and select that one. Tokens and passwords are *secret* variables: their values stay on your machine, never in these files. For local development, set `adminToken` to the `ADMIN_TOKEN` value from `.env`.
@@ -65,6 +74,23 @@ npx @modelcontextprotocol/inspector
 ```
 
 Choose the **Streamable HTTP** transport, the URL `http://127.0.0.1:3000/mcp`, and add the header `Authorization: Bearer mcp_…` with an LLM token (Bruno: Me / Create LLM API token). If Inspector connects from the browser itself instead of through its proxy, the server refuses it (`403`).
+
+## Deployment
+
+The `Dockerfile` builds the API and the web app into one image. It needs an always-on host, **one** instance only, and MongoDB (SPEC §12).
+
+```bash
+docker build -t mcpost .
+docker run -p 127.0.0.1:3000:3000 --env-file .env -e HOST=0.0.0.0 -e MONGODB_URI=mongodb+srv://… mcpost
+```
+
+Before putting it on the internet:
+
+- **HTTPS is required** (a reverse proxy or the host's own). Without it the sign-in cookie is refused.
+- New `ADMIN_TOKEN`, `JWT_SECRET` and `CREDENTIALS_KEY` for production, set as host secrets. Keep a copy of `CREDENTIALS_KEY`: without it the stored mailbox passwords can't be read.
+- `TRUST_PROXY=true` only if exactly one proxy sits in front (rate limits count by client IP).
+- `ADMIN_ROUTES_ENABLED=false` once your invites are made, or block `/admin` at the proxy.
+- Not yet tried against real Gmail or Aruba accounts, MCP Inspector or a real LLM client.
 
 ## Database
 

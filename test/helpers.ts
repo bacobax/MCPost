@@ -48,7 +48,7 @@ export async function buildTestApp(
   overrides: Partial<AppConfig> = {},
   options: Omit<BuildAppOptions, 'logger'> = {},
 ): Promise<FastifyInstance> {
-  return buildApp(testConfig(overrides), { logger: false, ...options });
+  return buildApp(testConfig(overrides), { logger: false, webRoot: '', ...options });
 }
 
 /**

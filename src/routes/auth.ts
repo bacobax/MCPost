@@ -1,5 +1,7 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
+import { AppError } from '../lib/errors.js';
+import { clearedRefreshCookie, readRefreshCookie, refreshCookie } from '../lib/session-cookie.js';
 import { rateLimitHook } from '../plugins/rate-limit.js';
 
 /**
@@ -22,15 +24,21 @@ const newPassword = z.string().min(12, 'must be at least 12 characters').max(256
 
 const sessionTokens = z.object({
   accessToken: z.string(),
-  refreshToken: z.string(),
+  /** Left out in cookie mode. */
+  refreshToken: z.string().optional(),
   expiresIn: z.number(),
 });
 
-const refreshBody = z.object({ refreshToken: z.string().min(1).max(256) }).strict();
+/** Either the token itself (API clients) or `cookie: true` (the web app, whose token is in a cookie). */
+const refreshBody = z.union([
+  z.object({ refreshToken: z.string().min(1).max(256) }).strict(),
+  z.object({ cookie: z.literal(true) }).strict(),
+]);
 
 export const authRoutes: FastifyPluginAsyncZod = async (app) => {
   const { authMax, window } = app.config.rateLimit;
   app.addHook('onRequest', rateLimitHook(app, 'auth', authMax, window));
+  const cookieMaxAge = app.config.auth.refreshTokenTtlDays * 24 * 60 * 60;
 
   /**
    * POST /auth/register — create an account with an invite code.  §1.2
@@ -60,8 +68,9 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
 
   /**
    * POST /auth/login — exchange username + password for session tokens.  §1.3
-   * Body: { username, password }
+   * Body: { username, password, cookie? }
    * 200:  { accessToken, refreshToken, expiresIn }
+   *   With cookie: true the refresh token goes in an HttpOnly cookie and is left out of the body.
    *   accessToken: HS256 JWT (sub = user id, sid = session family), 15 min by default.
    *   refreshToken: "rt_…", opaque, 30 days, stored as a SHA-256 hash; starts a new token family.
    * Errors: unknown user or wrong password → 401 invalid_credentials (same timing either way);
@@ -75,18 +84,27 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
           .object({
             username: z.string().trim().toLowerCase().min(1).max(64),
             password: z.string().min(1).max(256),
+            cookie: z.boolean().optional(),
           })
           .strict(),
         response: { 200: sessionTokens },
       },
     },
-    async (request) => app.authService.login(request.body),
+    async (request, reply) => {
+      const { cookie, ...credentials } = request.body;
+      const tokens = await app.authService.login(credentials);
+      if (!cookie) return tokens;
+      const { refreshToken, ...rest } = tokens;
+      void reply.header('set-cookie', refreshCookie(refreshToken, cookieMaxAge));
+      return rest;
+    },
   );
 
   /**
    * POST /auth/refresh — rotate the refresh token.  §1.3
-   * Body: { refreshToken }
+   * Body: { refreshToken }, or { cookie: true } to use the cookie set at login
    * 200:  { accessToken, refreshToken, expiresIn }   the presented refresh token stops working
+   *   In cookie mode the new refresh token replaces the cookie and is left out of the body.
    * Errors → 401 invalid_refresh_token:
    *   - unknown, expired or revoked token, or the user is disabled;
    *   - a token that was already rotated: treated as theft, so EVERY session of that user is revoked.
@@ -95,18 +113,31 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
   app.post(
     '/refresh',
     { schema: { body: refreshBody, response: { 200: sessionTokens } } },
-    async (request) => app.authService.refresh(request.body.refreshToken),
+    async (request, reply) => {
+      if ('refreshToken' in request.body) return app.authService.refresh(request.body.refreshToken);
+      const current = readRefreshCookie(request.headers.cookie);
+      if (!current) throw new AppError(401, 'invalid_refresh_token', 'Refresh token is invalid or expired');
+      const { refreshToken, ...rest } = await app.authService.refresh(current);
+      void reply.header('set-cookie', refreshCookie(refreshToken, cookieMaxAge));
+      return rest;
+    },
   );
 
   /**
    * POST /auth/logout — end this session.  §1.3
-   * Body: { refreshToken }
+   * Body: { refreshToken }, or { cookie: true } (which also clears the cookie)
    * Revokes the refresh token's whole family. 204, also when the token was already invalid.
    * The access token stays valid until it expires (max 15 min); from step 3, /me rejects
    * access tokens whose session family was revoked.
    */
   app.post('/logout', { schema: { body: refreshBody } }, async (request, reply) => {
-    await app.authService.logout(request.body.refreshToken);
+    if ('refreshToken' in request.body) {
+      await app.authService.logout(request.body.refreshToken);
+    } else {
+      const current = readRefreshCookie(request.headers.cookie);
+      if (current) await app.authService.logout(current);
+      void reply.header('set-cookie', clearedRefreshCookie());
+    }
     return reply.code(204).send();
   });
 };

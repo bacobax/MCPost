@@ -248,6 +248,15 @@ describe('watcher', () => {
     expect(s.idleFolders.at(-1)).toBe('INBOX');
   });
 
+  it('stops the watcher when the admin deletes the user (SPEC §1.2)', async () => {
+    const t = await setup();
+    expect(s.open).toBeGreaterThan(0);
+    const res = await app.inject({ method: 'DELETE', url: `/admin/users/${t.userId.toHexString()}`, headers: bearer(testConfig().adminToken) });
+    expect(res.statusCode).toBe(204);
+    await eventually(() => expect(s.open).toBe(0));
+    expect(app.watcher.isWatching(t.box)).toBe(false);
+  });
+
   it('reads Sent before INBOX, so a reply to a sent message is matched in the same pass', async () => {
     const t = await setup();
     s.mails.push({ folder: SENT, uid: s.nextUid++, id: '<mine@x>', irt: '<root@x>', arrived: new Date() });

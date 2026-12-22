@@ -1,0 +1,21 @@
+meta {
+  name: Delete user (unknown id)
+  type: http
+  seq: 8
+}
+
+delete {
+  url: {{baseUrl}}/admin/users/0123456789abcdef01234567
+  auth: inherit
+}
+
+tests {
+  test("returns 404", function () {
+    expect(res.getStatus()).to.equal(404);
+  });
+}
+
+docs {
+  DELETE /admin/users/:id — SPEC §1.2. Deliberately uses an id that doesn't exist, so running the
+  collection never deletes an account. Replace the id by hand to delete one.
+}

@@ -4,7 +4,10 @@ import { requireAdminToken } from '../auth/guards.js';
 import { AppError } from '../lib/errors.js';
 import { idParams, toObjectId } from '../lib/ids.js';
 import { rateLimitHook } from '../plugins/rate-limit.js';
-import { createInvite, listInvites, revokeInvite } from '../repositories/invites.js';
+import { createInvite, deleteInvite, listInvites, revokeInvite } from '../repositories/invites.js';
+import { SCOPES } from '../auth/scopes.js';
+import { PROVIDER_IDS } from '../providers/index.js';
+import { deleteUser, userDetail } from '../services/user-admin.js';
 import { listUsers, setUserDisabled } from '../repositories/users.js';
 
 /**
@@ -32,6 +35,33 @@ const userView = z.object({
   username: z.string(),
   disabled: z.boolean(),
   createdAt: z.string(),
+});
+
+/** Listed field by field: whatever isn't here is never sent (no credentials, hashes or token values). */
+const userDetailView = userView.extend({
+  mailboxes: z.array(
+    z.object({
+      id: z.string(),
+      provider: z.enum(PROVIDER_IDS),
+      address: z.string(),
+      label: z.string().nullable(),
+      createdAt: z.string(),
+      watching: z.boolean(),
+    }),
+  ),
+  apiTokens: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      scopes: z.array(z.enum(SCOPES)),
+      prefix: z.string(),
+      createdAt: z.string(),
+      lastUsedAt: z.string().nullable(),
+      expiresAt: z.string().nullable(),
+      revokedAt: z.string().nullable(),
+    }),
+  ),
+  counts: z.object({ drafts: z.number(), threads: z.number() }),
 });
 
 export const adminRoutes: FastifyPluginAsyncZod = async (app) => {
@@ -77,8 +107,14 @@ export const adminRoutes: FastifyPluginAsyncZod = async (app) => {
   /**
    * DELETE /admin/invites/:id — revoke an unused invite.  §1.2
    * 204, also when it was already revoked. Already used → 409 conflict. Unknown → 404.
+   * Query: permanent=true deletes the invite for good instead, whatever its status. 204, unknown → 404.
    */
-  app.delete('/invites/:id', { schema: { params: idParams } }, async (request, reply) => {
+  app.delete('/invites/:id', { schema: { params: idParams, querystring: z.object({ permanent: z.stringbool().default(false) }) } }, async (request, reply) => {
+    if (request.query.permanent) {
+      if (!(await deleteInvite(app.mongo.db, toObjectId(request.params.id)))) throw new AppError(404, 'not_found', 'Invite not found');
+      request.log.info({ inviteId: request.params.id }, 'invite deleted');
+      return reply.code(204).send();
+    }
     const result = await revokeInvite(app.mongo.db, toObjectId(request.params.id));
     if (result === 'not_found') throw new AppError(404, 'not_found', 'Invite not found');
     if (result === 'used') throw new AppError(409, 'conflict', 'Invite has already been used');
@@ -95,6 +131,34 @@ export const adminRoutes: FastifyPluginAsyncZod = async (app) => {
     { schema: { response: { 200: z.object({ items: z.array(userView) }) } } },
     async () => ({ items: await listUsers(app.mongo.db) }),
   );
+
+  /**
+   * GET /admin/users/:id — one user, with their mailboxes and API tokens.  §1.2, §1.5
+   * 200: { id, username, disabled, createdAt,
+   *        mailboxes: [{ id, provider, address, label, createdAt, watching }],
+   *        apiTokens: [{ id, name, scopes, prefix, createdAt, lastUsedAt, expiresAt, revokedAt }],
+   *        counts: { drafts, threads } }
+   * Never passwords, app passwords, token values, hashes or any mail. Unknown → 404.
+   */
+  app.get('/users/:id', { schema: { params: idParams, response: { 200: userDetailView } } }, async (request) => {
+    const user = await userDetail(app.mongo.db, app.mailboxService, app.watcher, toObjectId(request.params.id));
+    if (!user) throw new AppError(404, 'not_found', 'User not found');
+    return user;
+  });
+
+  /**
+   * DELETE /admin/users/:id — delete a user for good.  §1.2
+   * Removes their sessions, API tokens, mailboxes and stored credentials, drafts and tracked threads,
+   * and stops their watchers. Nothing changes at the mail providers. The username becomes free.
+   * 204. Unknown → 404.
+   */
+  app.delete('/users/:id', { schema: { params: idParams } }, async (request, reply) => {
+    if (!(await deleteUser(app.mongo.db, app.mailboxService, app.watcher, toObjectId(request.params.id)))) {
+      throw new AppError(404, 'not_found', 'User not found');
+    }
+    request.log.info({ userId: request.params.id }, 'user deleted');
+    return reply.code(204).send();
+  });
 
   /**
    * PATCH /admin/users/:id — enable or disable a user.  §1.2

@@ -3,6 +3,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { AppConfig } from '../config.js';
 import { decryptSecret, encryptSecret } from '../lib/crypto.js';
 import { AppError } from '../lib/errors.js';
+import { isUserActive } from '../repositories/users.js';
 import {
   deleteMailbox,
   findMailboxSecret,
@@ -86,6 +87,11 @@ export function createMailboxService(
           label,
           createdAt: new Date(),
         });
+        // The account may have been disabled or deleted while the provider was answering: keep nothing.
+        if (!(await isUserActive(db, userId))) {
+          await deleteMailbox(db, userId, _id);
+          throw new AppError(401, 'unauthorized', 'This account is no longer active');
+        }
         log.info({ userId: userId.toHexString(), mailboxId: view.id, provider: providerId }, 'mailbox registered');
         return view;
       } catch (err) {
