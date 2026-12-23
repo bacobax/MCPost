@@ -17,6 +17,7 @@ vi.mock('../src/auth/guards.js', () => {
     requireAdminToken: tag('admin'),
     requireSession: tag('session'),
     requireApiToken: tag('apiToken'),
+    requireUploadSecret: tag('upload'),
   };
 });
 

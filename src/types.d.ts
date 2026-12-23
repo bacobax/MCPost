@@ -6,6 +6,8 @@ import type { MailboxService } from './services/mailboxes.js';
 import type { MessageService } from './services/messages.js';
 import type { DraftService } from './services/drafts.js';
 import type { ThreadService } from './services/threads.js';
+import type { UploadService } from './services/uploads.js';
+import type { UploadGrantDoc } from './db/collections.js';
 import type { Watcher } from './services/watcher.js';
 import type { EventBus } from './lib/events.js';
 
@@ -29,6 +31,8 @@ declare module 'fastify' {
     messageService: MessageService;
     /** Drafts and sending (src/services/drafts.ts). */
     draftService: DraftService;
+    /** One-time upload links (src/services/uploads.ts). */
+    uploadService: UploadService;
     /** Follows mailboxes with active threads (src/services/watcher.ts). */
     watcher: Watcher;
     /** Counts one tracked conversation against the user's limit; throws 429 (SPEC §9). */
@@ -47,6 +51,8 @@ declare module 'fastify' {
     session: { familyId: ObjectId } | null;
     /** Set by requireApiToken: the API token making the request and what it may do. */
     token: { id: ObjectId; scopes: Scope[] } | null;
+    /** Set by requireUploadSecret: the upload link making the request. */
+    upload: UploadGrantDoc | null;
   }
 
   interface FastifyContextConfig {

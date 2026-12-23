@@ -26,6 +26,25 @@ const BY_EXTENSION: Record<string, string> = { csv: 'text/csv', md: 'text/markdo
 /** The type of a file written as text, from its name. */
 export const textType = (filename: string): string => BY_EXTENSION[filename.split('.').pop()?.toLowerCase() ?? ''] ?? 'text/plain';
 
+const BY_EXTENSION_BINARY: Record<string, string> = {
+  pdf: 'application/pdf',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  zip: 'application/zip',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  txt: 'text/plain',
+};
+/** The type of a file of any kind, from its name. */
+export function typeByName(filename: string): string {
+  const extension = filename.split('.').pop()?.toLowerCase() ?? '';
+  return BY_EXTENSION_BINARY[extension] ?? BY_EXTENSION[extension] ?? 'application/octet-stream';
+}
+
 /** A download header that names any file: an ASCII fallback plus the real name (RFC 6266). */
 export function attachmentHeader(filename: string): string {
   const ascii = safeName(filename).replace(/[^\x20-\x7e]|["\\%]/g, '_');

@@ -11,7 +11,7 @@ MCPost is a Fastify server that manages email for several users and several mail
 
 ## 1. Credentials and roles
 
-There are four kinds of credential. Each is accepted only where this table says.
+There are five kinds of credential. Each is accepted only where this table says.
 
 | Credential | Who has it | Where it is accepted | Purpose |
 |---|---|---|---|
@@ -19,6 +19,7 @@ There are four kinds of credential. Each is accepted only where this table says.
 | **Invite code** | One new user, once | `POST /auth/register` | Single-use, expiring permission to register |
 | **Session tokens** (access + refresh) | A logged-in user | `/auth/*`, `/me/*` | Internal: account management only |
 | **User API token** | A user, or an LLM acting for that user | REST mail routes and `/mcp` | Day-to-day use of the user's own mail |
+| **Upload link** | An LLM, for one file | `POST /uploads` only | Put one file on one draft, once (§5.3) |
 
 ### 1.1 Admin token
 - Set only through the environment (`ADMIN_TOKEN`). It is never stored in the database, returned in a response or written to a log.
@@ -133,6 +134,7 @@ A browser front end (`web/`, React, built with Vite) served by the same process 
 - **Admin screen** (`/app/#/admin`): the admin token is typed in, kept in memory only and forgotten on reload. It needs `ADMIN_ROUTES_ENABLED`.
 - **Inbox** works like a desktop mail client: a list of mailboxes, the messages grouped by mailbox address, and the open message. It loads the newest 30 messages of each mailbox separately, so a busy or failing mailbox doesn't hide another. The filter box searches only what is loaded. Only INBOX is shown.
 - **Admin screen** lists users and invites with status filters and optional grouping, shows one user's mailboxes and tokens (§1.5), and can delete both for good (§1.2). Deleting a user asks for the username.
+- `/app/#/drafts/<id>` opens that draft, also through signing in. The MCP tools hand it out (§8). If the draft isn't there the app says so and opens no other. It carries no credential and does nothing by itself.
 - Dark theme only.
 - Email content is shown as text, never as HTML (§8.1). The pages are sent with a Content-Security-Policy that allows only this origin, so no inline script and no framing.
 - Routing uses the URL fragment (`/app/#/drafts`), because the API owns the plain paths.
@@ -288,6 +290,15 @@ Details (scope `drafts:write` for everything but sending):
 - A file name is one line without a path; names and types taken from mail are cleaned before use.
 - The bytes are kept apart from the draft (`draftFiles`) and go when the draft is sent or deleted, and with its mailbox or user. A sent draft still lists its files, but downloading one is `404`. A copy in the provider's `\Drafts` includes them; `rendered` doesn't.
 
+### 5.3 Upload links
+A model can't type out a PDF, so a file on the user's computer reaches a draft through a one-time link: the MCP tool `create_upload_link` makes it, and whatever can run a command sends the bytes to `POST /uploads`.
+
+- The link's secret (`upl_…`) goes in `Authorization: Bearer`, never in the address, which ends up in logs. Only its SHA-256 is stored.
+- It adds one file, under the name given when it was made, to one draft. It works once, for 10 minutes, and reads nothing. Revoking or rotating the API token that made it ends it, and so does disabling the user.
+- The body is the file, whatever its `Content-Type` says. 201: `{ draftId, rev, size }`. An empty body is `400 empty_file` and leaves the link usable; a used, expired or unknown link is `401`; otherwise the limits and answers of §5.2. Requests are rate-limited per IP.
+- It gives a token holder nothing they didn't have: `attach_file` and the REST upload already add files. The user still sees every file before sending (§5).
+- It needs a client that can run a command and reach the server. Otherwise the user adds the file in the web app, through the draft's link.
+
 ---
 
 ## 6. Thread tracking
@@ -369,17 +380,18 @@ Later: a pluggable `Notifier` interface, a channel per user (webhook, email, ntf
 | `get_attachment` (§4.4) | `mail:read` |
 | `attach_file` (a text file), `remove_attachment` (§5.2) | `drafts:write` |
 | `attach_from_email` (§5.2) | `drafts:write` and `mail:read` |
+| `create_upload_link` (§5.3) | `drafts:write` |
 | `mark_messages`, `archive_messages`, `move_messages`, `trash_messages` (§4.3) | `mail:organize` |
 | `track_thread`, `untrack_thread` | `threads:write` |
 | `list_threads`, `get_thread` | `threads:read` |
 
-No send tool, no mailbox registration, no token or admin tools. `request_send` only marks a draft for the user to send (§5).
+No send tool, no mailbox registration, no token or admin tools. `request_send` only marks a draft for the user to send (§5), and returns `reviewUrl`, the web app page that opens it (§1.7). The address in links is the one the caller used, always `https` except on the same machine. Approving a send is not a tool: the server can't tell a person's yes from the model deciding to say it.
 
 - A token is offered only the tools its scopes allow, and each call checks the scope again.
 - Inputs are checked like the REST ones (the same draft and tracking rules). `track_thread` counts against the same per-user limit as `POST /threads`.
 - Tool errors are results with `isError`; internal details are never included. Errors from MCPost are `{ error, message }`; invalid arguments and unknown (or not allowed) tools get the SDK's own text.
 - `get_attachment` returns text files as text (cut at 20,000 characters), PDFs as the text of their pages, and PNG, JPEG, GIF and WebP up to 3 MB as images; other types answer `not_readable_here`.
-- **PDFs** are recognised by `%PDF-` in their first 1024 bytes and read with `unpdf` (PDF.js), 20,000 characters at a time, whole pages: `pages`, `fromPage`, and `nextPage` to go on (argument `fromPage`). Only page text: a page without any is named as such, a file with none answers `no_text`, locked files `password_protected`, and filled-in form fields are missing. Each file is read in a thread of its own, at most two at once, ended after 15 s or when the process grows by 384 MB, since a small file can be built to exhaust a parser; then `not_readable_here`. Name and content are email content; an image can't sit between markers, so a line before it says what it is. A file is attached by naming it, so its bytes don't pass through the model.
+- **PDFs** are recognised by `%PDF-` in their first 1024 bytes and read with `unpdf` (PDF.js), 20,000 characters at a time, whole pages: `pages`, `fromPage`, and `nextPage` to go on (argument `fromPage`). Only page text: a page without any is named as such, a file with none answers `no_text`, locked files `password_protected`, and filled-in form fields are missing. Each file is read in a thread of its own, at most two at once, ended after 15 s or when the process grows by 384 MB, since a small file can be built to exhaust a parser; then `not_readable_here`. Name and content are email content; an image can't sit between markers, so a line before it says what it is. A file of an email is attached by naming it (`attach_from_email`), and a file on the user's computer through a link (§5.3), so neither passes through the model.
 - `get_message` never marks a message read. There is no tool to pause a thread or mark it read.
 - Results are bounded: a message text is cut at 20,000 characters and all texts of one result at 200,000 (`truncated: true`); `list_drafts` returns `limit` drafts (default 20, max 100) without `rendered`, `list_threads` `limit` threads (default 50), `get_thread` the newest `limit` messages (default 30), and each says the `total`.
 
@@ -435,6 +447,7 @@ The server refuses to start if the database can't be reached within `MONGODB_TIM
 | `mailboxes` | `_id, userId, provider, address, credEnc, label, createdAt` |
 | `drafts` | `_id, userId, mailboxId, to, cc, bcc, subject, text, messageId, inReplyTo, references, providerCopy?, status (draft/sending/sent), rev, sendRequestedAt, attachments[], createdAt, updatedAt` |
 | `draftFiles` | `_id, userId, mailboxId, draftId, data` (the bytes of one attachment) |
+| `uploadGrants` | `_id, userId, tokenId, draftId, filename, contentType, secretHash (unique), createdAt, expiresAt (TTL)` (§5.3) |
 | `threads` | `_id, userId, mailboxId, subject, participants[], gmThreadId?, knownMessageIds[], status (active/paused), unread, messageCount, lastActivityAt, createdAt, updatedAt, resumeFrom?` |
 | `threadMessages` | `_id, threadId, userId, mailboxId, messageId, inReplyTo, references[], from, to, cc, date, subject, text, folder, uid` |
 | `watchState` | `_id, userId, mailboxId, folder, uidValidity, lastUid, rev, scannedAt` |

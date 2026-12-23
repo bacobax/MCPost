@@ -12,6 +12,9 @@ vi.mock('../src/auth/guards.js', () => ({
   },
   requireSession: async () => {},
   requireApiToken: async () => {},
+  requireUploadSecret: async (_request: unknown, reply: FastifyReply) => {
+    await reply.code(401).send({ error: 'unauthorized', message: 'test guard', requestId: 'x' });
+  },
 }));
 
 const LIMIT = 3;
@@ -65,6 +68,15 @@ describe('rate limits', () => {
       expect((await fresh.inject({ method: 'POST', url })).statusCode).not.toBe(429);
     }
     expect((await fresh.inject({ method: 'POST', url: '/auth/register' })).statusCode).toBe(429);
+    await closeTestApp(fresh);
+  });
+
+  it('/uploads: guesses at a link are counted before the guard', async () => {
+    const fresh = await buildTestApp({ rateLimit: { adminMax: LIMIT, authMax: LIMIT, mailMax: LIMIT, window: '1 minute' } });
+    for (let i = 0; i < LIMIT; i++) {
+      expect((await fresh.inject({ method: 'POST', url: '/uploads' })).statusCode).toBe(401);
+    }
+    expect((await fresh.inject({ method: 'POST', url: '/uploads' })).statusCode).toBe(429);
     await closeTestApp(fresh);
   });
 

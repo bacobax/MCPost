@@ -10,6 +10,7 @@ const TRUSTED = new Set([
   'id', 'mailboxId', 'uid', 'seen', 'status', 'unread', 'messageCount', 'lastActivityAt', 'updatedAt',
   'savedToProvider', 'provider', 'address', 'label', 'createdAt', 'watching', 'error', 'errors', 'deleted',
   'created', 'total', 'truncated', 'rev', 'sendRequestedAt', 'replyToDiffers', 'attachmentsOmitted', 'newUid', 'index',
+  'draftId', 'reviewUrl', 'uploadUrl', 'uploadCommand', 'linkExpiresAt', 'maxBytes',
 ]);
 /** Repeated in the untrusted block, to tell which item is which. */
 const KEYS = ['id', 'mailboxId', 'uid'];

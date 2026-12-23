@@ -58,7 +58,8 @@ export function App() {
         startError={error}
         onSignedIn={async () => {
           setError(undefined);
-          window.location.hash = '#/inbox';
+          // A link to one draft, from an assistant, survives signing in.
+          if (!window.location.hash.startsWith('#/drafts/')) window.location.hash = '#/inbox';
           await loadUser();
         }}
       />
@@ -99,7 +100,9 @@ export function App() {
       <main>
         {page === 'inbox' && <Inbox onReply={replyTo} />}
         {page === 'tracked' && <Threads onReply={replyTo} />}
-        {page === 'drafts' && <Drafts reply={reply} startNew={sub === 'new'} onReplyUsed={() => setReply(null)} />}
+        {page === 'drafts' && (
+          <Drafts key={sub ?? ''} reply={reply} startNew={sub === 'new'} openId={sub === 'new' ? undefined : sub} onReplyUsed={() => setReply(null)} />
+        )}
         {page === 'mailboxes' && <Mailboxes />}
         {page === 'access' && <Access />}
       </main>

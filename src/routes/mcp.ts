@@ -3,6 +3,7 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { apiTokenContext } from '../auth/context.js';
 import { requireApiToken } from '../auth/guards.js';
 import { AppError } from '../lib/errors.js';
+import { publicUrl } from '../lib/public-url.js';
 import { buildMcpServer } from '../mcp/server.js';
 
 /**
@@ -55,6 +56,9 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
         messages: app.messageService,
         drafts: app.draftService,
         threads: app.threadService,
+        uploads: app.uploadService,
+        tokenId: token.id,
+        publicUrl: publicUrl(request.host),
         limitTracking: () => app.limitTracking(request),
         limitMailRead: () => app.limitMailRead(request),
       },

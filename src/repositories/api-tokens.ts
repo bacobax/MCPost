@@ -97,6 +97,8 @@ export async function rotateApiToken(
 ): Promise<{ id: string; token: string } | null> {
   const token = randomSecret(TOKEN_PREFIX);
   const now = new Date();
+  // Upload links made with the old value end with it (SPEC §5.3). First, so a failure here changes nothing.
+  await collections(db).uploadGrants.deleteMany({ userId, tokenId: id });
   const doc = await collections(db).apiTokens.findOneAndUpdate(
     { _id: id, userId, revokedAt: null, $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] },
     {
@@ -143,6 +145,15 @@ export async function findUsableApiToken(db: Db, value: string): Promise<UsableA
     { projection: { userId: 1, scopes: 1 } },
   );
   return doc ? { id: doc._id, userId: doc.userId, scopes: knownScopes(doc.scopes) } : null;
+}
+
+/** Whether this user's token is still neither revoked nor expired. */
+export async function isApiTokenUsable(db: Db, userId: ObjectId, id: ObjectId): Promise<boolean> {
+  const found = await collections(db).apiTokens.countDocuments(
+    { _id: id, userId, revokedAt: null, $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }] },
+    { limit: 1 },
+  );
+  return found > 0;
 }
 
 /**

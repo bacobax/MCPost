@@ -1,0 +1,32 @@
+meta {
+  name: Upload by link (bad link)
+  type: http
+  seq: 19
+}
+
+post {
+  url: {{baseUrl}}/uploads
+  body: text
+  auth: bearer
+}
+
+auth:bearer {
+  token: upl_not-a-real-link
+}
+
+body:text {
+  hello
+}
+
+tests {
+  test("returns 401", function () {
+    expect(res.getStatus()).to.equal(401);
+  });
+}
+
+docs {
+  POST /uploads — SPEC §5.3
+
+  The body is the file, and the only credential is the one-time secret of an upload link. A link is made
+  by the MCP tool create_upload_link, which Bruno can't call, so only the refusal is checked here.
+}

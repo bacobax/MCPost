@@ -1,7 +1,9 @@
+import { ObjectId } from 'mongodb';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { SCOPES, type Scope } from '../src/auth/scopes.js';
 import { AppError } from '../src/lib/errors.js';
+import { sha256Hex } from '../src/lib/tokens.js';
 import { ROUTES, type Guard } from './fixtures.js';
 import { bearer, buildTestApp, closeTestApp, seedApiToken, seedUser, testConfig } from './helpers.js';
 
@@ -104,7 +106,15 @@ describe('auth matrix', () => {
     for (const scope of SCOPES) byScope[scope] = (await seedApiToken(app, userId, [scope])).token;
     noScopes = (await seedApiToken(app, userId, [])).token;
 
+    // A live upload link. No call here sends a body, so none uses it up.
+    const uploadSecret = `upl_${'b'.repeat(43)}`;
+    await app.mongo.db.collection('uploadGrants').insertOne({
+      userId, tokenId: full.id, draftId: new ObjectId(), filename: 'a.pdf', contentType: 'application/pdf',
+      secretHash: sha256Hex(uploadSecret), createdAt: new Date(), expiresAt: new Date(Date.now() + 600_000),
+    });
+
     creds = {
+      upload: uploadSecret,
       admin: ADMIN_TOKEN,
       session: session.accessToken,
       refresh: session.refreshToken,
@@ -134,7 +144,7 @@ describe('auth matrix', () => {
   });
 
   const protectedRoutes = ROUTES.filter((r) => r[3] !== 'public');
-  const own: Record<Exclude<Guard, 'public'>, string> = { admin: 'admin', session: 'session', apiToken: 'apiToken' };
+  const own: Record<Exclude<Guard, 'public'>, string> = { admin: 'admin', session: 'session', apiToken: 'apiToken', upload: 'upload' };
 
   it.each(protectedRoutes)('%s %s is open to its own credential only', async (method, url, _spec, guard) => {
     const tier = guard as keyof typeof own;

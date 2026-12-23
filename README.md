@@ -2,7 +2,7 @@
 
 A multi-user email server built with Fastify. It reads mail over IMAP, writes drafts, and tracks conversation threads. It has a REST API and an MCP endpoint for LLMs. The full design is in [SPEC.md](SPEC.md).
 
-**Status: all ten steps of the build order are done.** Each route's behaviour is written as a comment above its handler in `src/routes/`. Working: the database connection, `GET /health`, rate limiting, the shared error format (SPEC §9), the admin token check, the admin routes for invites and users (SPEC §1.2), registration, login, refresh and logout (SPEC §1.2, §1.3), the account routes: profile, password change and API token management (SPEC §1.3, §1.4), the API token check for mail routes (SPEC §1.4), and mailboxes for **Gmail** and **Aruba** (SPEC §2, §3). Reading mail (`GET /messages`, `/mailboxes/:id/messages…`, SPEC §4) works too, with search, batch read, conversations and folder listing. Drafts work too, and sending them takes the signed-in user: no API token can send (SPEC §5). Tracking conversations (`/threads`, SPEC §6) works too, and the watcher adds new mail to tracked threads as it arrives (SPEC §6.4). The MCP endpoint (SPEC §8) offers the same features to an LLM, which can ask for a draft to be sent but can't send it. Mail can be marked, archived, moved and trashed with the `mail:organize` scope, which the LLM preset leaves out (SPEC §4.3), and attachments can be downloaded and put on drafts (SPEC §4.4, §5.2). Over MCP the assistant can read text files, pictures and the text of PDFs (SPEC §8).
+**Status: all ten steps of the build order are done.** Each route's behaviour is written as a comment above its handler in `src/routes/`. Working: the database connection, `GET /health`, rate limiting, the shared error format (SPEC §9), the admin token check, the admin routes for invites and users (SPEC §1.2), registration, login, refresh and logout (SPEC §1.2, §1.3), the account routes: profile, password change and API token management (SPEC §1.3, §1.4), the API token check for mail routes (SPEC §1.4), and mailboxes for **Gmail** and **Aruba** (SPEC §2, §3). Reading mail (`GET /messages`, `/mailboxes/:id/messages…`, SPEC §4) works too, with search, batch read, conversations and folder listing. Drafts work too, and sending them takes the signed-in user: no API token can send (SPEC §5). Tracking conversations (`/threads`, SPEC §6) works too, and the watcher adds new mail to tracked threads as it arrives (SPEC §6.4). The MCP endpoint (SPEC §8) offers the same features to an LLM, which can ask for a draft to be sent but can't send it. Mail can be marked, archived, moved and trashed with the `mail:organize` scope, which the LLM preset leaves out (SPEC §4.3), and attachments can be downloaded and put on drafts (SPEC §4.4, §5.2). Over MCP the assistant can read text files, pictures and the text of PDFs (SPEC §8), and an assistant that can run commands can put a file from your computer on a draft through a one-time upload link (SPEC §5.3), then give you a link that opens the draft for you to send.
 
 ## Setup
 
@@ -90,7 +90,7 @@ Before putting it on the internet:
 - New `ADMIN_TOKEN`, `JWT_SECRET` and `CREDENTIALS_KEY` for production, set as host secrets. Keep a copy of `CREDENTIALS_KEY`: without it the stored mailbox passwords can't be read.
 - `TRUST_PROXY=true` only if exactly one proxy sits in front (rate limits count by client IP).
 - `ADMIN_ROUTES_ENABLED=false` once your invites are made, or block `/admin` at the proxy.
-- Not yet tried against real Gmail or Aruba accounts, MCP Inspector or a real LLM client.
+- Reading has been used from Claude against a real Gmail account. Not yet tried against a real Aruba account or MCP Inspector.
 
 ### Vercel (watcher off)
 
@@ -107,7 +107,7 @@ If `.env` points at a hosted database, the script reuses that address and its `C
 
 The `overrides` entry in [package.json](package.json) keeps `@fastify/static` on a CommonJS `content-disposition`: Vercel's loader can't `require()` the ES module one, and the server crashes on start. Check with `node --no-experimental-require-module dist/server.js` before removing it.
 
-Vercel limits request and response bodies to 4.5 MB by default: downloading a larger attachment fails there, and so does uploading a file over about 3 MB onto a draft.
+Vercel limits request and response bodies to 4.5 MB by default: downloading a larger attachment fails there, and so does uploading a file over about 3 MB onto a draft (about 4 MB through an upload link).
 
 Rate limits are counted in memory, so each running copy counts on its own. [.vercelignore](.vercelignore) lists the only files uploaded.
 

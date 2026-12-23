@@ -1,4 +1,4 @@
-export type Guard = 'admin' | 'session' | 'apiToken' | 'public';
+export type Guard = 'admin' | 'session' | 'apiToken' | 'upload' | 'public';
 
 /**
  * Every specified route: method, example URL, SPEC.md section, and the auth guard that must protect it. Keep in step with src/routes/ and the Bruno collection in api/.
@@ -54,6 +54,7 @@ export const ROUTES: Array<[method: string, url: string, spec: string, guard: Gu
   ['POST', '/drafts/0123456789abcdef01234567/attachments/from-message', '§5.2', 'apiToken'],
   ['GET', '/drafts/0123456789abcdef01234567/attachments/0123456789abcdef01234567', '§5.2', 'apiToken'],
   ['DELETE', '/drafts/0123456789abcdef01234567/attachments/0123456789abcdef01234567', '§5.2', 'apiToken'],
+  ['POST', '/uploads', '§5.3', 'upload'],
   // threads — §6
   ['GET', '/threads', '§6.5', 'apiToken'],
   ['POST', '/threads', '§6.2', 'apiToken'],

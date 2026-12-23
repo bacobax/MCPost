@@ -115,7 +115,7 @@ export async function countUserContent(db: Db, userId: ObjectId): Promise<{ draf
 export async function deleteUserData(db: Db, userId: ObjectId): Promise<void> {
   const c = collections(db);
   await Promise.all(
-    [c.sessions, c.apiTokens, c.mailboxes, c.drafts, c.draftFiles, c.threads, c.threadMessages, c.watchState].map((collection) =>
+    [c.sessions, c.apiTokens, c.mailboxes, c.drafts, c.draftFiles, c.uploadGrants, c.threads, c.threadMessages, c.watchState].map((collection) =>
       (collection as unknown as Collection<{ userId: ObjectId }>).deleteMany({ userId }),
     ),
   );

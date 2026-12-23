@@ -58,6 +58,7 @@ const TOOLS: Record<string, { scope: Scope | Scope[]; args: Record<string, unkno
   get_attachment: { scope: 'mail:read', args: { mailboxId: 'a'.repeat(24), folder: 'INBOX', uid: 7, index: 0 } },
   attach_file: { scope: 'drafts:write', args: { draftId: 'a'.repeat(24), filename: 'a.txt', text: 'x' } },
   attach_from_email: { scope: ['drafts:write', 'mail:read'], args: { draftId: 'a'.repeat(24), mailboxId: 'a'.repeat(24), folder: 'INBOX', uid: 7, index: 0 } },
+  create_upload_link: { scope: 'drafts:write', args: { draftId: 'a'.repeat(24), filename: 'a.pdf' } },
   remove_attachment: { scope: 'drafts:write', args: { draftId: 'a'.repeat(24), attachmentId: 'a'.repeat(24) } },
   track_thread: { scope: 'threads:write', args: { mailboxId: 'a'.repeat(24), messageId: '<m7@x>' } },
   untrack_thread: { scope: 'threads:write', args: { threadId: 'a'.repeat(24) } },

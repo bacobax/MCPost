@@ -103,6 +103,20 @@ export interface DraftFileDoc {
   data: Binary;
 }
 
+/** A one-time link to put one file on one draft (SPEC §5.3). Gone once used, or after `expiresAt`. */
+export interface UploadGrantDoc {
+  _id: ObjectId;
+  userId: ObjectId;
+  /** The API token that asked for it: revoking or rotating that token ends the link. */
+  tokenId: ObjectId;
+  draftId: ObjectId;
+  filename: string;
+  contentType: string;
+  secretHash: string;
+  createdAt: Date;
+  expiresAt: Date;
+}
+
 /** A draft (SPEC §5). Always stored here; the provider copy is optional. */
 export interface DraftDoc {
   _id: ObjectId;
@@ -203,6 +217,7 @@ export interface Collections {
   mailboxes: Collection<MailboxDoc>;
   drafts: Collection<DraftDoc>;
   draftFiles: Collection<DraftFileDoc>;
+  uploadGrants: Collection<UploadGrantDoc>;
   threads: Collection<ThreadDoc>;
   threadMessages: Collection<ThreadMessageDoc>;
   watchState: Collection<WatchStateDoc>;
@@ -217,6 +232,7 @@ export function collections(db: Db): Collections {
     mailboxes: db.collection<MailboxDoc>('mailboxes'),
     drafts: db.collection<DraftDoc>('drafts'),
     draftFiles: db.collection<DraftFileDoc>('draftFiles'),
+    uploadGrants: db.collection<UploadGrantDoc>('uploadGrants'),
     threads: db.collection<ThreadDoc>('threads'),
     threadMessages: db.collection<ThreadMessageDoc>('threadMessages'),
     watchState: db.collection<WatchStateDoc>('watchState'),
@@ -245,6 +261,9 @@ export async function ensureIndexes(db: Db): Promise<void> {
     c.drafts.createIndex({ mailboxId: 1 }, { name: 'mailboxId' }),
     c.draftFiles.createIndex({ userId: 1, draftId: 1 }, { name: 'userId_draftId' }),
     c.draftFiles.createIndex({ userId: 1, mailboxId: 1 }, { name: 'userId_mailboxId' }),
+    c.uploadGrants.createIndex({ secretHash: 1 }, { unique: true, name: 'secretHash_unique' }),
+    c.uploadGrants.createIndex({ userId: 1, tokenId: 1 }, { name: 'userId_tokenId' }),
+    c.uploadGrants.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, name: 'expiresAt_ttl' }),
     c.threads.createIndex({ userId: 1, lastActivityAt: -1 }, { name: 'userId_lastActivityAt' }),
     // Multikey and unique: two threads of one mailbox can't share a Message-ID, so two requests
     // tracking the same conversation at once end up with one thread.

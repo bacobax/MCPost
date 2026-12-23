@@ -12,6 +12,8 @@ import { authRoutes } from './routes/auth.js';
 import { meRoutes } from './routes/me.js';
 import { mailRoutes } from './routes/mail/index.js';
 import { mcpRoutes } from './routes/mcp.js';
+import { uploadRoutes } from './routes/uploads.js';
+import { createUploadService } from './services/uploads.js';
 import { createAuthService } from './services/auth.js';
 import { createMailboxService } from './services/mailboxes.js';
 import { verifyMailLogin, type MailVerifier } from './services/mail-verify.js';
@@ -56,6 +58,7 @@ export interface BuildAppOptions {
  *   /me/*              session token only
  *   mail routes        API token + per-route scope
  *   /mcp               API token only
+ *   /uploads           upload-link secret only     (rate-limited)
  */
 export async function buildApp(config: AppConfig, opts: BuildAppOptions = {}): Promise<FastifyInstance> {
   const app = Fastify({
@@ -97,6 +100,8 @@ export async function buildApp(config: AppConfig, opts: BuildAppOptions = {}): P
     createDraftService(app.mongo.db, app.mailboxService, opts.mailReader ?? imapMailReader, opts.mailWriter ?? imapMailWriter, app.log),
   );
 
+  app.decorate('uploadService', createUploadService(app.mongo.db, app.draftService));
+
   app.decorate('events', createEventBus());
   app.decorate(
     'watcher',
@@ -115,6 +120,7 @@ export async function buildApp(config: AppConfig, opts: BuildAppOptions = {}): P
   app.decorateRequest('user', null);
   app.decorateRequest('session', null);
   app.decorateRequest('token', null);
+  app.decorateRequest('upload', null);
 
   await app.register(healthRoutes);
   await app.register(webRoutes, opts.webRoot === undefined ? {} : { root: opts.webRoot });
@@ -125,6 +131,7 @@ export async function buildApp(config: AppConfig, opts: BuildAppOptions = {}): P
   await app.register(meRoutes, { prefix: '/me' });
   await app.register(mailRoutes);
   await app.register(mcpRoutes);
+  await app.register(uploadRoutes);
 
   return app;
 }

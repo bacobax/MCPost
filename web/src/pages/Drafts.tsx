@@ -49,9 +49,20 @@ const blank = (reply?: Reply | null): Form => ({
   keep: false,
 });
 
-export function Drafts({ reply, startNew, onReplyUsed }: { reply: Reply | null; startNew: boolean; onReplyUsed: () => void }) {
+export function Drafts({
+  reply,
+  startNew,
+  openId,
+  onReplyUsed,
+}: {
+  reply: Reply | null;
+  startNew: boolean;
+  /** The draft a link asks for. */
+  openId: string | undefined;
+  onReplyUsed: () => void;
+}) {
   /** A draft id, or 'new'. */
-  const [selected, setSelected] = useState<string | undefined>(reply || startNew ? 'new' : undefined);
+  const [selected, setSelected] = useState<string | undefined>(reply || startNew ? 'new' : openId);
   const [replying, setReplying] = useState(reply);
   /** Bumped only when the person moves to another draft, so saving and sending keep the same editor. */
   const [editor, setEditor] = useState(0);
@@ -84,7 +95,9 @@ export function Drafts({ reply, startNew, onReplyUsed }: { reply: Reply | null; 
       : loaded.map((d) => (d.id === latest?.id && newer(latest, d) ? latest : d));
   // The ones waiting to be sent come first.
   const drafts = merged.filter((d) => !deleted.includes(d.id)).sort((a, b) => Number(!!b.sendRequestedAt) - Number(!!a.sendRequestedAt));
-  const draft = selected === 'new' ? undefined : (drafts.find((d) => d.id === selected) ?? drafts[0]);
+  // A linked draft that isn't there is said so: showing another one in its place could get that one sent.
+  const missing = !!openId && selected === openId && !drafts.some((d) => d.id === openId);
+  const draft = selected === 'new' || missing ? undefined : (drafts.find((d) => d.id === selected) ?? drafts[0]);
   const isNew = selected === 'new';
   useEffect(() => {
     if (selected === undefined && draft) setSelected(draft.id);
@@ -101,8 +114,13 @@ export function Drafts({ reply, startNew, onReplyUsed }: { reply: Reply | null; 
       }
     >
       <Alert>{list.error}</Alert>
-      {list.data && !isNew && drafts.length === 0 && <p className="empty muted">No drafts yet.</p>}
-      {list.data && (isNew || draft) && (
+      {list.data && !isNew && !missing && drafts.length === 0 && <p className="empty muted">No drafts yet.</p>}
+      {list.data && missing && (
+        <p className="empty muted" role="alert">
+          The draft in this link isn’t here: it was deleted, or it belongs to another account.
+        </p>
+      )}
+      {list.data && (isNew || draft || (missing && drafts.length > 0)) && (
         <div className="split">
           <div className="list">
             {isNew && (
@@ -128,7 +146,7 @@ export function Drafts({ reply, startNew, onReplyUsed }: { reply: Reply | null; 
               </button>
             ))}
           </div>
-          <Editor
+          {!missing && <Editor
             key={editor}
             draft={draft}
             reply={isNew ? replying : null}
@@ -146,7 +164,7 @@ export function Drafts({ reply, startNew, onReplyUsed }: { reply: Reply | null; 
               setEditor((n) => n + 1);
               list.reload();
             }}
-          />
+          />}
         </div>
       )}
     </Page>

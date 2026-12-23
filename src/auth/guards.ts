@@ -2,7 +2,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { AppConfig } from '../config.js';
 import { AppError } from '../lib/errors.js';
 import { bearerToken, matchesDigest, sha256 } from '../lib/tokens.js';
-import { findUsableApiToken, touchApiToken } from '../repositories/api-tokens.js';
+import { findUsableApiToken, isApiTokenUsable, touchApiToken } from '../repositories/api-tokens.js';
 import { findActiveUser } from '../repositories/users.js';
 
 /*
@@ -11,7 +11,9 @@ import { findActiveUser } from '../repositories/users.js';
  * encapsulated scope, so a tier's credential can never leak into another tier's routes.
  * Rate limits, where a tier has one, are registered before the guard (see src/plugins/rate-limit.ts).
  *
- * Status: all three guards are real (admin: step 1, session: step 3, API token: step 4).
+ * A fourth, narrow credential opens one route: the secret of an upload link (§5.3).
+ *
+ * Status: all guards are real (admin: step 1, session: step 3, API token: step 4).
  */
 
 /** SHA-256 of the configured admin token, computed once per config object. */
@@ -117,4 +119,29 @@ export async function requireApiToken(request: FastifyRequest, reply: FastifyRep
   await touchApiToken(db, token.id);
   request.user = { id: user._id, username: user.username, createdAt: user.createdAt };
   request.token = { id: token.id, scopes: token.scopes };
+}
+
+/**
+ * Tier: upload link — SPEC §5.3. Registered on /uploads only.
+ *  - Accepts only the `upl_…` secret of a link that is neither used nor expired. It is checked before
+ *    the body is read; the handler then uses it up.
+ *  - The admin token gets 403. API and session tokens get 401: they have their own upload route.
+ *  - The API token that asked for the link must still be usable, and its user enabled.
+ */
+export async function requireUploadSecret(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+  const presented = bearerToken(request.headers.authorization);
+  if (!presented) throw unauthorized(reply, 'Missing or invalid upload link');
+
+  if (matchesDigest(presented, adminDigest(request.server.config))) {
+    request.log.warn('admin token presented on a user route');
+    throw new AppError(403, 'forbidden', 'The admin token is only accepted on /admin');
+  }
+  const grant = presented.startsWith('upl_') ? await request.server.uploadService.find(presented) : null;
+  const { db } = request.server.mongo;
+  const user = grant ? await findActiveUser(db, grant.userId) : null;
+  if (!grant || !user || !(await isApiTokenUsable(db, grant.userId, grant.tokenId))) {
+    throw unauthorized(reply, 'Missing or invalid upload link');
+  }
+  request.user = { id: user._id, username: user.username, createdAt: user.createdAt };
+  request.upload = grant;
 }
