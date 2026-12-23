@@ -41,10 +41,10 @@ export function rateLimitHook(
 }
 
 /**
- * Tracking a conversation costs the provider several searches and downloads, so it is limited per user.
- * One counter for `POST /threads` and the MCP tool `track_thread`: create it once, after the plugin.
+ * A limit per user on calls that cost the provider several searches or downloads. Each call here makes
+ * its own counter, shared by a REST route and its MCP tool: create it once, after the plugin.
  */
-export function createTrackingLimit(app: FastifyInstance, max: number, timeWindow: string): (request: FastifyRequest, reply?: FastifyReply) => Promise<void> {
+export function createUserLimit(app: FastifyInstance, max: number, timeWindow: string): (request: FastifyRequest, reply?: FastifyReply) => Promise<void> {
   const check = app.createRateLimit({ max, timeWindow, keyGenerator: (request) => request.user?.id.toHexString() ?? request.ip });
   return async (request, reply) => {
     const result = await check(request);

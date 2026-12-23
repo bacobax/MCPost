@@ -31,7 +31,7 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     // Off unless a suite turns it on with a fake `watchSource`: tests never contact a provider.
     watcher: { enabled: false, pollSeconds: 3600, retryMs: 10 },
     // High limits so table-driven suites never hit them; rate-limit tests override these.
-    rateLimit: { authMax: 1000, adminMax: 1000, window: '1 minute' },
+    rateLimit: { authMax: 1000, adminMax: 1000, mailMax: 1000, window: '1 minute' },
     auth: {
       jwtSecret: 'test-jwt-secret-0123456789abcdef0123456789',
       accessTokenTtlSeconds: 900,

@@ -237,7 +237,7 @@ describe('mailboxes', () => {
       });
 
       it('is rate-limited per user, so one user cannot use the server to guess passwords', async () => {
-        const limited = await buildTestApp({ rateLimit: { authMax: 2, adminMax: 1000, window: '1 minute' } }, { mailVerifier: verifier });
+        const limited = await buildTestApp({ rateLimit: { authMax: 2, adminMax: 1000, mailMax: 1000, window: '1 minute' } }, { mailVerifier: verifier });
         await limited.ready();
         try {
           const mk = async (name: string) => {

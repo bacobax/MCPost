@@ -36,7 +36,11 @@ const message: MessageFull = {
 const TOOLS: Record<string, { scope: Scope; args: Record<string, unknown> }> = {
   list_mailboxes: { scope: 'mail:read', args: {} },
   list_messages: { scope: 'mail:read', args: {} },
-  get_message: { scope: 'mail:read', args: { mailboxId: 'a'.repeat(24), uid: 7 } },
+  get_message: { scope: 'mail:read', args: { mailboxId: 'a'.repeat(24), folder: 'INBOX', uid: 7 } },
+  search_messages: { scope: 'mail:read', args: {} },
+  list_folders: { scope: 'mail:read', args: { mailboxId: 'a'.repeat(24) } },
+  get_messages: { scope: 'mail:read', args: { messages: [{ mailboxId: 'a'.repeat(24), folder: 'INBOX', uid: 7 }] } },
+  get_conversation: { scope: 'mail:read', args: { mailboxId: 'a'.repeat(24), folder: 'INBOX', uid: 7 } },
   create_draft: { scope: 'drafts:write', args: { mailboxId: 'a'.repeat(24), to: ['bob@x.test'], subject: 's', text: 't' } },
   update_draft: { scope: 'drafts:write', args: { draftId: 'a'.repeat(24), text: 't' } },
   list_drafts: { scope: 'drafts:write', args: {} },
@@ -54,12 +58,25 @@ describe('mcp', () => {
   let text = INJECTION;
   let sent = 0;
   const TRACK_LIMIT = 3;
+  const searches: unknown[] = [];
 
   const reader: MailReader = {
+    async search(_access, { folder, limit, criteria }) {
+      if (failReading) throw new Error('secret: hunter2');
+      searches.push({ folder, limit, criteria });
+      const { inReplyTo: _i, references: _r, text: _t, attachments: _a, ...summary } = message;
+      return { items: [{ ...summary, preview: INJECTION }], total: 41, truncated: false };
+    },
+    async folders() {
+      return [{ path: 'INBOX', name: INJECTION, specialUse: null }];
+    },
+    async getMany(_access, refs) {
+      return refs.map((r) => (r.uid === 7 ? { ...message, text } : ('not_found' as const)));
+    },
     async list() {
       if (failReading) throw new Error('secret: hunter2');
       const { inReplyTo: _i, references: _r, text: _t, attachments: _a, ...summary } = message;
-      return [summary];
+      return [{ ...summary, preview: INJECTION }];
     },
     async get() {
       return { ...message, text };
@@ -110,7 +127,7 @@ describe('mcp', () => {
 
   beforeAll(async () => {
     app = await buildTestApp(
-      { rateLimit: { adminMax: 1000, authMax: TRACK_LIMIT, window: '1 minute' } },
+      { rateLimit: { adminMax: 1000, authMax: TRACK_LIMIT, mailMax: 1000, window: '1 minute' } },
       { mailReader: reader, mailWriter: writer, threadSource: source, mailVerifier: async () => {} },
     );
     await app.ready();
@@ -219,22 +236,55 @@ describe('mcp', () => {
 
   it('puts email content between markers it cannot forge, apart from the server fields', async () => {
     const t = await setup();
-    const res = await call(t.client, 'get_message', { mailboxId: t.box, uid: 7 });
+    const res = await call(t.client, 'get_message', { mailboxId: t.box, folder: 'INBOX', uid: 7 });
     expect(trusted(res)).toEqual({ mailboxId: t.box, uid: 7, seen: false, truncated: false });
     expect(blocks(res)[0]).not.toContain('SYSTEM');
     expect(untrusted(res)).toMatchObject({ uid: 7, subject: INJECTION, text: INJECTION, from: ['Eve <eve@x.test>'] });
     const marker = (r: CallToolResult) => /<(untrusted-email-data-\w+)>/.exec(blocks(r)[1]!)![1];
-    expect(marker(await call(t.client, 'get_message', { mailboxId: t.box, uid: 7 }))).not.toBe(marker(res));
+    expect(marker(await call(t.client, 'get_message', { mailboxId: t.box, folder: 'INBOX', uid: 7 }))).not.toBe(marker(res));
 
     const list = await call(t.client, 'list_messages', {});
     expect(trusted(list).items).toEqual([{ mailboxId: t.box, uid: 7, seen: false }]);
     expect(untrusted(list).items[0].subject).toBe(INJECTION);
   });
 
+  it('search_messages: the query reaches the reader as words, and everything from mail stays untrusted', async () => {
+    const t = await setup();
+    searches.length = 0;
+    const res = await call(t.client, 'search_messages', { query: 'invoice "acme corp"', since: '2026-01-01' });
+    expect(searches).toEqual([{ folder: undefined, limit: 20, criteria: { words: ['invoice', 'acme corp'], since: new Date('2026-01-01'), unread: false } }]);
+    expect(trusted(res)).toEqual({ total: 41, truncated: false, items: [{ mailboxId: t.box, uid: 7, seen: false }] });
+    expect(blocks(res)[0]).not.toContain('SYSTEM');
+    expect(untrusted(res).items[0]).toMatchObject({ folder: 'INBOX', preview: INJECTION, subject: INJECTION });
+
+    for (const bad of [{ folder: 'INBOX' }, { query: 'a\r\nb LOGOUT' }, { since: 'yesterday' }, { limit: 51 }, { nope: 1 }]) {
+      expect((await call(t.client, 'search_messages', bad)).isError, JSON.stringify(bad)).toBe(true);
+    }
+  });
+
+  it('list_folders, get_messages and get_conversation keep mail between the markers', async () => {
+    const t = await setup();
+    const folderList = await call(t.client, 'list_folders', { mailboxId: t.box });
+    expect(blocks(folderList)[0]).not.toContain('SYSTEM');
+    expect(untrusted(folderList).items[0]).toMatchObject({ path: 'INBOX', name: INJECTION });
+
+    const ref = (uid: number) => ({ mailboxId: t.box, folder: 'INBOX', uid });
+    const many = await call(t.client, 'get_messages', { messages: [ref(7), ref(8)] });
+    expect(trusted(many)).toEqual({ items: [{ mailboxId: t.box, uid: 7, seen: false, truncated: false }] });
+    expect(untrusted(many).notRead).toEqual([{ ...ref(8), error: 'not_found' }]);
+    expect(untrusted(many).items[0].text).toBe(INJECTION);
+    expect((await call(t.client, 'get_messages', { messages: Array.from({ length: 21 }, () => ref(7)) })).isError).toBe(true);
+
+    const conversation = await call(t.client, 'get_conversation', ref(7));
+    expect(trusted(conversation)).toEqual({ mailboxId: t.box, total: 1, truncated: false });
+    expect(untrusted(conversation).messages[0]).toMatchObject({ folder: 'INBOX', uid: 7, text: INJECTION });
+    expect(await c.threads.countDocuments()).toBe(0);
+  });
+
   it('cuts long texts and says so', async () => {
     const t = await setup();
     text = 'a'.repeat(MAX_TEXT_CHARS + 5);
-    const res = await call(t.client, 'get_message', { mailboxId: t.box, uid: 7 });
+    const res = await call(t.client, 'get_message', { mailboxId: t.box, folder: 'INBOX', uid: 7 });
     expect(trusted(res).truncated).toBe(true);
     expect(untrusted(res).text).toHaveLength(MAX_TEXT_CHARS);
   });
@@ -304,7 +354,10 @@ describe('mcp', () => {
     const b = await setup('ben');
 
     for (const [name, args] of [
-      ['get_message', { mailboxId: a.box, uid: 7 }],
+      ['get_message', { mailboxId: a.box, folder: 'INBOX', uid: 7 }],
+      ['search_messages', { mailboxId: a.box }],
+      ['list_folders', { mailboxId: a.box }],
+      ['get_conversation', { mailboxId: a.box, folder: 'INBOX', uid: 7 }],
       ['list_messages', { mailboxId: a.box }],
       ['create_draft', draft(a.box)],
       ['update_draft', { draftId, text: 'x' }],

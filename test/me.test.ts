@@ -326,7 +326,7 @@ describe('/me', () => {
     });
 
     it('is rate-limited after the guard, so guesses with a stolen access token are throttled', async () => {
-      const limited = await buildTestApp({ rateLimit: { authMax: 3, adminMax: 1000, window: '1 minute' } });
+      const limited = await buildTestApp({ rateLimit: { authMax: 3, adminMax: 1000, mailMax: 1000, window: '1 minute' } });
       await limited.ready();
       try {
         const { code } = await createInvite(limited.mongo.db, 48);

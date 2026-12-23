@@ -1,0 +1,23 @@
+meta {
+  name: Folders of unknown mailbox
+  type: http
+  seq: 9
+}
+
+get {
+  url: {{baseUrl}}/mailboxes/000000000000000000000001/folders
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("returns 404", function () {
+    expect(res.getStatus()).to.equal(404);
+  });
+}
+
+docs {
+  GET /mailboxes/:id/folders — SPEC §4
+  
+  Someone else's mailbox and a missing one look the same: 404.
+}

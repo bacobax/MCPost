@@ -1,0 +1,37 @@
+meta {
+  name: Search messages
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/messages/search
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "query": "invoice",
+    "since": "2026-01-01",
+    "limit": 10
+  }
+}
+
+tests {
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("has items", function () {
+    expect(res.getBody().items).to.be.an("array");
+  });
+  test("has errors", function () {
+    expect(res.getBody().errors).to.be.an("array");
+  });
+}
+
+docs {
+  POST /messages/search — SPEC §4.1
+  
+  Newest matches in every mailbox. Add mailboxId and folder to narrow it. With no mailbox registered it is empty, so the automated run never contacts a provider.
+}

@@ -33,6 +33,7 @@ declare module 'fastify' {
     watcher: Watcher;
     /** Counts one tracked conversation against the user's limit; throws 429 (SPEC §9). */
     limitTracking(request: import('fastify').FastifyRequest, reply?: import('fastify').FastifyReply): Promise<void>;
+    limitMailRead(request: import('fastify').FastifyRequest, reply?: import('fastify').FastifyReply): Promise<void>;
     /** In-process events (SPEC §7). */
     events: EventBus;
     /** Tracked conversations (src/services/threads.ts). */

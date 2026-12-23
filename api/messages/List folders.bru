@@ -1,0 +1,33 @@
+meta {
+  name: List folders
+  type: http
+  seq: 10
+}
+
+get {
+  url: {{baseUrl}}/mailboxes/{{mailboxId}}/folders
+  body: none
+  auth: inherit
+}
+
+script:pre-request {
+  // Reads a REAL mailbox: only runs after Mailboxes / Register mailbox saved a real id (README, Trying Gmail and Aruba).
+  if (!/^[a-f0-9]{24}$/.test(bru.getVar("mailboxId") || "")) {
+    bru.runner.skipRequest();
+  }
+}
+
+tests {
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("has items", function () {
+    expect(res.getBody().items).to.be.an("array");
+  });
+}
+
+docs {
+  GET /mailboxes/:id/folders — SPEC §4
+  
+  Manual: skipped unless a real mailbox was registered.
+}

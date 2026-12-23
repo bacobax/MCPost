@@ -182,15 +182,35 @@ Special folders such as Drafts and Sent are found through **IMAP SPECIAL-USE** (
 | `GET /mailboxes/:id/messages?limit=N&unread=true&folder=INBOX` | The same, for one mailbox |
 | `GET /mailboxes/:id/messages/latest` | The single latest message |
 | `GET /mailboxes/:id/messages/:uid?folder=INBOX` | One message in full: headers, text body, attachment list |
+| `POST /messages/search` | The newest messages that match, in one mailbox or all of them (§4.1) |
+| `POST /messages/batch` | Up to 20 messages in full, in one call (§4.2) |
+| `GET /mailboxes/:id/messages/:uid/conversation?folder=INBOX&limit=N` | The whole exchange around one message, without tracking it (§4.2) |
+| `GET /mailboxes/:id/folders` | The folders that hold messages: `{ items: [{ path, name, specialUse }] }` |
 
 - Reading does **not** mark a message as seen, unless the request sets `markSeen=true`.
-- Bodies are parsed to plain text, with HTML converted to text (cut at 200,000 characters). Attachments are listed by name, type and size only in v1. A message over 10 MB is `413 message_too_large`.
+- Bodies are parsed to plain text, with HTML converted to text (cut at 200,000 characters). Attachments are listed by name, type and size only in v1. A message over 10 MB is not downloaded whole: only its headers and text parts are read (1 MB per part), and attachments are described from the server's structure, so their size is approximate.
+- A message in a list or a search result has a `preview`: up to 200 characters from the start of its text, without quoted lines. It is empty when the start of the body holds no text.
+- A uid means something only together with its mailbox and folder.
 - Scope `mail:read`. `limit` is 1 to 100 (default 20), `folder` defaults to `INBOX`, a bad value is `400`. Every message carries its `mailboxId`.
 - `GET /messages` reads each mailbox's INBOX in parallel. A mailbox that fails goes into `errors: [{ mailboxId, error }]` (an error code only) and the call still answers `200`.
 - `GET /mailboxes/:id/messages/latest` is the newest INBOX message in full; an empty INBOX is `404`. An unknown uid is `404`; another user's mailbox is `404` before any connection is made.
 - The stored login is used for each request. The provider refusing it is `422 mailbox_login_failed` (register the mailbox again), an unreachable server `502 mail_server_unreachable`, a missing folder `404 folder_not_found`. The provider's own wording is never passed on.
 - Reading is read-only on the server: a read-only IMAP lock, and `BODY.PEEK`. Only `markSeen=true` opens it read-write and adds `\Seen`.
 - Message text is untrusted input (§8.1): API clients and MCP tools must treat it as data.
+
+### 4.1 Search
+`POST /messages/search` with `{ mailboxId?, folder?, query?, from?, to?, subject?, since?, before?, unread?, limit? }`. It is a `POST` so that what is searched for stays out of request logs.
+- `query`: every word must appear in the message (headers or text); `"a phrase"` in quotes counts as one. At most 10. `from`, `to` (not Cc) and `subject` match a part of that header. `since` is included, `before` is not; both are `YYYY-MM-DD`, by the day the server received the message. Every text is one line of at most 200 characters.
+- With no criteria, the newest messages. `limit` 1 to 50 (default 20).
+- **Newest, not best:** IMAP gives no relevance score, so the result is the newest matches by the day the server received them, plus `total`, the number of matches in the folders searched. In a folder with more than 1,000 matches, only the 1,000 filed last are compared.
+- `folder` needs `mailboxId`. Without a folder: on Gmail, All Mail (which leaves out Spam and Trash); elsewhere every folder except `\Drafts`, `\Trash` and `\Junk`, INBOX and Sent first. Drafts are left out. At most 40 folders, and none is started after 20 seconds; `truncated: true` says that not everything was searched, also when one folder could not be. A connection lost after something was found returns it (without previews), `truncated`.
+- Without `mailboxId`, every mailbox. One that fails lands in `errors: [{ mailboxId, error }]`; `total` and `truncated` cover the others.
+- The same message in two folders is returned once (`total` counts both).
+
+### 4.2 Batch read and conversation
+- `POST /messages/batch` with `{ messages: [{ mailboxId, folder, uid }] }`, 1 to 20. One login per mailbox. `items` come in the order asked; what could not be read is in `errors: [{ mailboxId, folder, uid, error }]` (`not_found`, `folder_not_found`, or the mailbox's error). Never marks a message read.
+- The conversation is found as in §6.2 (the message's own folder is searched besides INBOX and Sent). `limit` 1 to 100 (default 30): the newest, always with the one asked about. A message without a usable Message-ID comes back alone. `{ mailboxId, subject, participants, total, messages }`, oldest first. Nothing is stored and no watcher starts.
+- Search, batch and conversation share a rate limit per user (`RATE_LIMIT_MAIL_MAX`, default 60 per window), for REST and MCP together.
 
 ---
 
@@ -301,7 +321,8 @@ Later: a pluggable `Notifier` interface, a channel per user (webhook, email, ntf
 |---|---|
 | `list_mailboxes` | `mail:read` |
 | `list_messages` (mailbox optional, `limit`, `unread`) | `mail:read` |
-| `get_message` | `mail:read` |
+| `get_message` (`folder` required) | `mail:read` |
+| `search_messages`, `get_messages`, `get_conversation`, `list_folders` | `mail:read` |
 | `create_draft`, `update_draft`, `list_drafts`, `delete_draft` | `drafts:write` |
 | `track_thread`, `untrack_thread` | `threads:write` |
 | `list_threads`, `get_thread` | `threads:read` |
@@ -325,7 +346,7 @@ Anyone in the world can write the emails an LLM reads, so they may contain promp
 ## 9. Security checklist
 
 - Passwords: **argon2id**. API and refresh tokens: stored as SHA-256 hashes. App passwords: AES-256-GCM (`CREDENTIALS_KEY`).
-- Rate limiting (`@fastify/rate-limit`) on `/auth/*` (10/min per IP by default), `/admin/*` (30/min) and `POST /me/password`, `POST /mailboxes`, `POST /threads` (same limit as `/auth/*`, counted after the guard, so only authenticated callers use it up; `/mailboxes` counts per user). The limit is checked **before** the admin token, so wrong guesses count too. Behind a proxy, `TRUST_PROXY=true` makes it use the real client IP: **exactly one proxy hop is trusted**, so the client IP is the address that proxy added last to `X-Forwarded-For`, and anything the client wrote there itself is ignored. With two proxies in a row (a CDN in front of the host's router) all clients behind one CDN server would share a limit. Leave it `false` unless clients can reach the server only through that proxy: anyone who connects directly is taken for the proxy and can fake their address. The store is in memory, which is fine for one server process.
+- Rate limiting (`@fastify/rate-limit`) on `/auth/*` (10/min per IP by default), `/admin/*` (30/min) and `POST /me/password`, `POST /mailboxes`, `POST /threads` (same limit as `/auth/*`, counted after the guard, so only authenticated callers use it up; `/mailboxes` counts per user). Search, batch read and conversation (§4) have their own per-user limit (`RATE_LIMIT_MAIL_MAX`, 60/min). The limit is checked **before** the admin token, so wrong guesses count too. Behind a proxy, `TRUST_PROXY=true` makes it use the real client IP: **exactly one proxy hop is trusted**, so the client IP is the address that proxy added last to `X-Forwarded-For`, and anything the client wrote there itself is ignored. With two proxies in a row (a CDN in front of the host's router) all clients behind one CDN server would share a limit. Leave it `false` unless clients can reach the server only through that proxy: anyone who connects directly is taken for the proxy and can fake their address. The store is in memory, which is fine for one server process.
 - Logs hide `Authorization` headers, passwords, app passwords and tokens. The MongoDB URI is never logged or returned (Atlas URIs contain credentials); errors name only its host and database.
 - Every request body is checked against a **zod** schema.
 - HTTPS is required in production, through the host or a reverse proxy.

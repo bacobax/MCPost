@@ -1,6 +1,7 @@
 import type { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import { AppError } from '../lib/errors.js';
+import { inFolder, search } from './imap.js';
 import { parseMessage, type MailAccess } from './mail-reader.js';
 import { findSpecialFolder, withImap } from './mail-writer.js';
 
@@ -10,6 +11,8 @@ import { findSpecialFolder, withImap } from './mail-writer.js';
  * Nothing is changed on the server: folders are opened read-only and everything is fetched with PEEK.
  */
 
+export { inFolder, search };
+
 export interface ThreadHeader {
   uid: number;
   messageId: string | null;
@@ -18,6 +21,8 @@ export interface ThreadHeader {
   /** Gmail's X-GM-THRID; null elsewhere. */
   gmThreadId: string | null;
   draft: boolean;
+  /** When the server received it; used to pick the newest. */
+  date?: Date | null;
 }
 
 export interface ThreadContent {
@@ -53,22 +58,6 @@ const MAX_FETCH_BYTES = 512 * 1024;
 const MAX_TEXT_CHARS = 50_000;
 /** Ids per SEARCH command: each becomes three OR terms. */
 const SEARCH_BATCH = 10;
-
-export async function inFolder<T>(client: ImapFlow, folder: string, fn: () => Promise<T>): Promise<T> {
-  const lock = await client.getMailboxLock(folder, { readOnly: true });
-  try {
-    return await fn();
-  } finally {
-    lock.release();
-  }
-}
-
-/** imapflow answers false when the server refuses a SEARCH: that must not look like "no messages". */
-export async function search(client: ImapFlow, query: Parameters<ImapFlow['search']>[0]): Promise<number[]> {
-  const found = await client.search(query, { uid: true });
-  if (!found) throw new AppError(502, 'mail_server_unreachable', 'The IMAP server did not answer a search', { protocol: 'imap' });
-  return found;
-}
 
 const list = (value: string | string[] | undefined) => (Array.isArray(value) ? value : value ? [value] : []);
 
@@ -108,13 +97,13 @@ export function sessionFor(client: ImapFlow): ThreadSession {
       inFolder(client, folder, async () => {
         const out: ThreadHeader[] = [];
         if (uids.length === 0) return out;
-        const raw: Array<{ uid: number; headers: Buffer; gmThreadId: string | null; draft: boolean }> = [];
+        const raw: Array<{ uid: number; headers: Buffer; gmThreadId: string | null; draft: boolean; date: Date | null }> = [];
         for await (const m of client.fetch(
           uids.join(','),
-          { uid: true, flags: true, threadId: true, headers: ['message-id', 'in-reply-to', 'references'] },
+          { uid: true, flags: true, internalDate: true, threadId: true, headers: ['message-id', 'in-reply-to', 'references'] },
           { uid: true },
         )) {
-          raw.push({ uid: m.uid, headers: m.headers ?? Buffer.alloc(0), gmThreadId: m.threadId ?? null, draft: m.flags?.has('\\Draft') ?? false });
+          raw.push({ uid: m.uid, headers: m.headers ?? Buffer.alloc(0), gmThreadId: m.threadId ?? null, draft: m.flags?.has('\\Draft') ?? false, date: m.internalDate ? new Date(m.internalDate) : null });
         }
         for (const r of raw) {
           const p = await simpleParser(Buffer.concat([r.headers, Buffer.from('\r\n')]));
@@ -125,6 +114,7 @@ export function sessionFor(client: ImapFlow): ThreadSession {
             references: list(p.references),
             gmThreadId: r.gmThreadId,
             draft: r.draft,
+            ...(r.date ? { date: r.date } : {}),
           });
         }
         return out;

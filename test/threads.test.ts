@@ -72,6 +72,7 @@ describe('threads', () => {
         references: m.refs ?? [],
         gmThreadId: m.gm ?? null,
         draft: m.draft ?? false,
+        date: new Date(m.date ?? '2026-01-01T00:00:00Z'),
       }));
     },
     async contents(folder, uids) {
@@ -133,6 +134,49 @@ describe('threads', () => {
     app.inject({ method, url, headers: h, ...(payload ? { payload } : {}) });
   const ids = async (h: Record<string, string>, id: string) =>
     (await call(h, 'GET', `/threads/${id}`)).json().messages.map((m: { messageId: string }) => m.messageId);
+
+  async function reader(name: string) {
+    const userId = await seedUser(app, name);
+    const { token } = await seedApiToken(app, userId, ['mail:read', 'mailboxes:write']);
+    return bearer(token);
+  }
+  const conversationOf = (h: Record<string, string>, box: string, uid: number, query = '') =>
+    app.inject({ method: 'GET', url: `/mailboxes/${box}/messages/${uid}/conversation${query}`, headers: h });
+
+  it('reads the conversation around a message, oldest first, and stores nothing', async () => {
+    const h = await reader('conv');
+    const box = await mailbox(h);
+    mails = [...conversation()];
+    const res = await conversationOf(h, box, 1);
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.messages.map((m: { messageId: string }) => m.messageId).slice(0, 2)).toEqual(['<1@x>', '<reply@x>']);
+    expect(body.total).toBe(body.messages.length);
+    expect(body.messages[1]).toMatchObject({ folder: SENT, uid: 1, inReplyTo: '<1@x>', text: 'text of <reply@x>' });
+    expect(await c.threads.countDocuments()).toBe(0);
+    expect(await c.threadMessages.countDocuments()).toBe(0);
+  });
+
+  it('a conversation is cut to the newest, keeping the message asked about; a folder outside INBOX and Sent is walked too', async () => {
+    const h = await reader('conv2');
+    const box = await mailbox(h);
+    mails = [
+      { folder: 'Archive', uid: 5, id: '<root@x>', date: '2026-01-01T00:00:00Z' },
+      { folder: 'INBOX', uid: 6, id: '<r1@x>', irt: '<root@x>', date: '2026-01-02T00:00:00Z' },
+      { folder: 'INBOX', uid: 7, id: '<r2@x>', irt: '<root@x>', date: '2026-01-03T00:00:00Z' },
+    ];
+    const res = await conversationOf(h, box, 5, '?folder=Archive&limit=2');
+    expect(res.json()).toMatchObject({ total: 3 });
+    expect(res.json().messages.map((m: { messageId: string }) => m.messageId)).toEqual(['<root@x>', '<r2@x>']);
+  });
+
+  it('a message with no Message-ID comes back alone; an unknown uid is 404', async () => {
+    const h = await reader('conv3');
+    const box = await mailbox(h);
+    mails = [{ folder: 'INBOX', uid: 50, id: null }, ...conversation()];
+    expect((await conversationOf(h, box, 50)).json()).toMatchObject({ total: 1, messages: [{ uid: 50, messageId: null }] });
+    expect((await conversationOf(h, box, 999)).statusCode).toBe(404);
+  });
 
   /** root → reply (sent) → answer, plus traps: same subject, near-miss id, a draft. */
   const conversation = (): Mail[] => [

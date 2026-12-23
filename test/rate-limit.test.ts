@@ -20,7 +20,7 @@ describe('rate limits', () => {
   let app: FastifyInstance;
 
   beforeAll(async () => {
-    app = await buildTestApp({ rateLimit: { adminMax: LIMIT, authMax: LIMIT, window: '1 minute' } });
+    app = await buildTestApp({ rateLimit: { adminMax: LIMIT, authMax: LIMIT, mailMax: 1000, window: '1 minute' } });
     await app.ready();
   });
   afterAll(() => closeTestApp(app));
@@ -50,7 +50,7 @@ describe('rate limits', () => {
   });
 
   it('the limit is shared across all routes of a group, not per route', async () => {
-    const fresh = await buildTestApp({ rateLimit: { adminMax: LIMIT, authMax: LIMIT, window: '1 minute' } });
+    const fresh = await buildTestApp({ rateLimit: { adminMax: LIMIT, authMax: LIMIT, mailMax: 1000, window: '1 minute' } });
     const adminRoutes = [
       ['POST', '/admin/invites'],
       ['GET', '/admin/users'],

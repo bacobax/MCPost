@@ -11,7 +11,7 @@ import { bearer, buildTestApp, closeTestApp, seedApiToken, seedUser } from './he
 /** Reading mail — SPEC §4. The routes use a fake reader; the parser runs on real RFC 822 text. */
 
 const sum = (uid: number, date: string, seen = false, folder = 'INBOX'): MessageSummary => ({
-  folder, uid, messageId: `<m${uid}@x>`, from: ['a@x'], to: ['b@x'], cc: [], subject: `s${uid}`, date, seen,
+  folder, uid, messageId: `<m${uid}@x>`, from: ['a@x'], to: ['b@x'], cc: [], subject: `s${uid}`, date, seen, preview: `p${uid}`,
 });
 
 describe('messages', () => {
@@ -20,6 +20,20 @@ describe('messages', () => {
   const calls: Array<{ op: string; address: string; password: string; opts: unknown }> = [];
   let failFor: string | null = null;
   const reader: MailReader = {
+    async search(a, opts) {
+      calls.push({ op: 'search', address: a.address, password: a.password, opts });
+      if (a.address === failFor) throw new AppError(502, 'mail_server_unreachable', 'down');
+      const day = a.address.startsWith('one') ? '2026-01-02' : '2026-01-01';
+      return { items: [sum(3, `${day}T10:00:00.000Z`)], total: 5, truncated: a.address.startsWith('two') };
+    },
+    async folders() {
+      return [{ path: 'INBOX', name: 'INBOX', specialUse: '\\Inbox' }];
+    },
+    async getMany(a, refs) {
+      calls.push({ op: 'getMany', address: a.address, password: a.password, opts: refs });
+      if (a.address === failFor) throw new AppError(422, 'mailbox_login_failed', 'refused');
+      return Promise.all(refs.map(async (r) => (await reader.get(a, { ...r, markSeen: false })) ?? ('not_found' as const)));
+    },
     async list(a: MailAccess, opts) {
       calls.push({ op: 'list', address: a.address, password: a.password, opts });
       if (a.address === failFor) throw new AppError(502, 'mail_server_unreachable', 'down');
@@ -119,6 +133,96 @@ describe('messages', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ uid: 2, text: 'hi' });
     expect(calls.at(-1)?.opts).toMatchObject({ uid: 2, markSeen: false });
+  });
+
+  const post = (headers: Record<string, string>, url: string, payload: object) => app.inject({ method: 'POST', url, headers, payload });
+
+  it('search: one mailbox, or all of them with totals added and failures listed', async () => {
+    const t = await user('sara', [...full]);
+    const m1 = await registered(t.headers, 'gmail', 'one@gmail.com', 'abcdabcdabcdabcd');
+    const m2 = await registered(t.headers, 'aruba', 'two@aruba.it', 'x');
+    const m3 = await registered(t.headers, 'aruba', 'bad@aruba.it', 'x');
+    failFor = 'bad@aruba.it';
+
+    const all = await post(t.headers, '/messages/search', { query: 'invoice', unread: true, before: '2026-03-01' });
+    expect(all.statusCode).toBe(200);
+    expect(all.json()).toMatchObject({ total: 10, truncated: true, errors: [{ mailboxId: m3, error: 'mail_server_unreachable' }] });
+    expect(all.json().items.map((i: { mailboxId: string; preview: string }) => [i.mailboxId, i.preview])).toEqual([[m1, 'p3'], [m2, 'p3']]);
+    expect(calls.find((c) => c.op === 'search')?.opts).toEqual({ folder: undefined, limit: 20, criteria: { words: ['invoice'], unread: true, before: new Date('2026-03-01') } });
+
+    const one = await post(t.headers, '/messages/search', { mailboxId: m2, folder: 'Archive', limit: 1 });
+    expect(one.json()).toMatchObject({ total: 5, errors: [] });
+    expect(calls.at(-1)?.opts).toMatchObject({ folder: 'Archive', limit: 1 });
+    expect((await post(t.headers, '/messages/search', { mailboxId: m3 })).statusCode).toBe(502);
+  });
+
+  it('search refuses control characters, a folder without a mailbox, bad dates and unknown fields', async () => {
+    const t = await user('sam', [...full]);
+    for (const body of [{ query: 'a\r\nb' }, { from: 'a\u0000' }, { folder: 'INBOX' }, { since: '01/01/2026' }, { query: 'a b c d e f g h i j k' }, { limit: 0 }, { text: 'x' }]) {
+      expect((await post(t.headers, '/messages/search', body)).statusCode, JSON.stringify(body)).toBe(400);
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it('batch: in the order asked, one read per mailbox, with what failed listed', async () => {
+    const t = await user('bea', [...full]);
+    const m1 = await registered(t.headers, 'gmail', 'bea@gmail.com', 'abcdabcdabcdabcd');
+    const m2 = await registered(t.headers, 'aruba', 'bea@aruba.it', 'x');
+    const gone = new ObjectId().toHexString();
+    const ref = (mailboxId: string, uid: number) => ({ mailboxId, folder: 'INBOX', uid });
+    failFor = 'bea@aruba.it';
+    calls.length = 0;
+
+    const res = await post(t.headers, '/messages/batch', { messages: [ref(m1, 8), ref(m2, 1), ref(m1, 404), ref(gone, 1), ref(m1, 7)] });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().items.map((i: { uid: number }) => i.uid)).toEqual([8, 7]);
+    expect(res.json().errors).toEqual([
+      { ...ref(m2, 1), error: 'mailbox_login_failed' },
+      { ...ref(m1, 404), error: 'not_found' },
+      { ...ref(gone, 1), error: 'not_found' },
+    ]);
+    expect(calls.filter((c) => c.op === 'getMany')).toHaveLength(2);
+    for (const bad of [{ messages: [] }, { messages: [{ mailboxId: m1, uid: 1 }] }, { messages: Array.from({ length: 21 }, () => ref(m1, 1)) }]) {
+      expect((await post(t.headers, '/messages/batch', bad)).statusCode).toBe(400);
+    }
+  });
+
+  it('the new routes hide other users’ mailboxes and need mail:read', async () => {
+    const alice = await user('alice3', [...full]);
+    const mallory = await user('mallory3');
+    const noread = await user('noread3', ['drafts:write']);
+    const id = await registered(alice.headers, 'gmail', 'a3@gmail.com', 'abcdabcdabcdabcd');
+    calls.length = 0;
+
+    expect((await get(mallory.headers, `/mailboxes/${id}/folders`)).statusCode).toBe(404);
+    expect((await post(mallory.headers, '/messages/search', { mailboxId: id })).statusCode).toBe(404);
+    expect((await post(mallory.headers, '/messages/batch', { messages: [{ mailboxId: id, folder: 'INBOX', uid: 1 }] })).json()).toMatchObject({ items: [], errors: [{ error: 'not_found' }] });
+    expect((await get(mallory.headers, `/mailboxes/${id}/messages/1/conversation`)).statusCode).toBe(404);
+    expect(calls).toHaveLength(0);
+
+    expect((await get(noread.headers, `/mailboxes/${id}/folders`)).statusCode).toBe(403);
+    expect((await post(noread.headers, '/messages/search', {})).statusCode).toBe(403);
+    expect((await post(noread.headers, '/messages/batch', {})).statusCode).toBe(403);
+    expect((await get(noread.headers, `/mailboxes/${id}/messages/1/conversation`)).statusCode).toBe(403);
+    expect((await get(alice.headers, `/mailboxes/${id}/folders`)).json()).toEqual({ items: [{ path: 'INBOX', name: 'INBOX', specialUse: '\\Inbox' }] });
+  });
+
+  it('search and batch share a per-user limit that listing does not count against', async () => {
+    const limited = await buildTestApp({ rateLimit: { authMax: 1000, adminMax: 1000, mailMax: 2, window: '1 minute' } }, { mailReader: reader, mailVerifier: async () => {} });
+    try {
+      const headersFor = async (name: string) => bearer((await seedApiToken(limited, await seedUser(limited, name), ['mail:read'])).token);
+      const ann = await headersFor('ann');
+      const search = (headers: Record<string, string>) => limited.inject({ method: 'POST', url: '/messages/search', headers, payload: {} });
+      expect((await search(ann)).statusCode).toBe(200);
+      expect((await search(ann)).statusCode).toBe(200);
+      const refused = await search(ann);
+      expect(refused.statusCode).toBe(429);
+      expect(Number(refused.headers['retry-after'])).toBeGreaterThan(0);
+      expect((await limited.inject({ method: 'GET', url: '/messages', headers: ann })).statusCode).toBe(200);
+      expect((await search(await headersFor('ben'))).statusCode).toBe(200);
+    } finally {
+      await closeTestApp(limited);
+    }
   });
 
   it('GET /messages merges every mailbox newest first, and one failing mailbox only lands in errors', async () => {

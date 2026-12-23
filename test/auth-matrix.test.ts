@@ -14,7 +14,7 @@ const ADMIN_TOKEN = testConfig().adminToken;
 const HEX = '0123456789abcdef01234567';
 
 /** "/drafts/0123…" and "/threads/thr1" → the registered pattern "/drafts/:id". */
-const pattern = (url: string) => url.replaceAll(HEX, ':id').replace('/thr1', '/:id').replace(/\/messages\/42$/, '/messages/:uid');
+const pattern = (url: string) => url.replaceAll(HEX, ':id').replace('/thr1', '/:id').replace(/\/messages\/42(?=$|\/conversation$)/, '/messages/:uid');
 
 /** The one scope each mail route needs. null = /mcp, which checks scopes per tool (§8). */
 const NEEDS: Record<string, Scope | null> = {
@@ -25,6 +25,10 @@ const NEEDS: Record<string, Scope | null> = {
   'GET /mailboxes/:id/messages': 'mail:read',
   'GET /mailboxes/:id/messages/latest': 'mail:read',
   'GET /mailboxes/:id/messages/:uid': 'mail:read',
+  'GET /mailboxes/:id/messages/:uid/conversation': 'mail:read',
+  'GET /mailboxes/:id/folders': 'mail:read',
+  'POST /messages/search': 'mail:read',
+  'POST /messages/batch': 'mail:read',
   'POST /mailboxes/:id/drafts': 'drafts:write',
   'GET /drafts': 'drafts:write',
   'GET /drafts/:id': 'drafts:write',
@@ -186,7 +190,7 @@ describe('auth matrix', () => {
 
 describe('auth protections around the guards', () => {
   it('a forged X-Forwarded-For does not reset the rate limit when TRUST_PROXY is off', async () => {
-    const app = await buildTestApp({ rateLimit: { authMax: 3, adminMax: 3, window: '1 minute' } });
+    const app = await buildTestApp({ rateLimit: { authMax: 3, adminMax: 3, mailMax: 1000, window: '1 minute' } });
     try {
       const codes: number[] = [];
       for (let i = 0; i < 4; i++) {
@@ -205,7 +209,7 @@ describe('auth protections around the guards', () => {
   });
 
   it('TRUST_PROXY=true trusts one hop: a forged entry does not reset the limit, real clients count apart', async () => {
-    const app = await buildTestApp({ trustProxy: true, rateLimit: { authMax: 3, adminMax: 3, window: '1 minute' } });
+    const app = await buildTestApp({ trustProxy: true, rateLimit: { authMax: 3, adminMax: 3, mailMax: 1000, window: '1 minute' } });
     const guess = async (forwardedFor: string) =>
       (
         await app.inject({ method: 'GET', url: '/admin/users', headers: { ...bearer('wrong'), 'x-forwarded-for': forwardedFor } })

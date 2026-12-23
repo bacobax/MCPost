@@ -1,0 +1,38 @@
+meta {
+  name: Get conversation
+  type: http
+  seq: 11
+}
+
+get {
+  url: {{baseUrl}}/mailboxes/{{mailboxId}}/messages/{{messageUid}}/conversation?folder=INBOX&limit=30
+  body: none
+  auth: inherit
+}
+
+params:query {
+  folder: INBOX
+  limit: 30
+}
+
+script:pre-request {
+  // Reads a REAL mailbox: only runs after Mailboxes / Register mailbox saved a real id (README, Trying Gmail and Aruba).
+  if (!/^[a-f0-9]{24}$/.test(bru.getVar("mailboxId") || "")) {
+    bru.runner.skipRequest();
+  }
+}
+
+tests {
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("has messages", function () {
+    expect(res.getBody().messages).to.be.an("array");
+  });
+}
+
+docs {
+  GET /mailboxes/:id/messages/:uid/conversation — SPEC §4.2
+  
+  Manual: skipped unless a real mailbox was registered; set `messageUid` to a uid from List mailbox messages.
+}

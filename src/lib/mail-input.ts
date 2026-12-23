@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { SearchCriteria } from '../services/mail-reader.js';
 import { MESSAGE_ID } from '../services/threads.js';
 import { objectIdString } from './ids.js';
 
@@ -38,6 +39,64 @@ export const withinRecipients = (b: { to?: string[] | undefined; cc?: string[] |
 export const tooManyRecipients = { message: `at most ${MAX_RECIPIENTS} recipients in all` };
 
 export const hasChange = (b: object) => Object.values(b).some((v) => v !== undefined);
+
+/** Text for an IMAP search: one line, no control characters, so it can't end the command early. */
+const term = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  // eslint-disable-next-line no-control-regex
+  .refine((s) => !/[\x00-\x1f\x7f]/.test(s), 'must be one line of plain text');
+
+export const MAX_SEARCH_WORDS = 10;
+/** Words to look for; "two words" in quotes count as one phrase. */
+export const searchWords = (query: string | undefined): string[] =>
+  [...(query ?? '').matchAll(/"([^"]*)"|([^\s"]+)/g)].map((m) => (m[1] ?? m[2] ?? '').trim()).filter(Boolean);
+
+export const searchFields = {
+  mailboxId: objectIdString.optional(),
+  folder: term.optional(),
+  query: term.refine((q) => searchWords(q).length <= MAX_SEARCH_WORDS, `at most ${MAX_SEARCH_WORDS} words`).optional(),
+  from: term.optional(),
+  to: term.optional(),
+  subject: term.optional(),
+  since: z.iso.date().optional(),
+  before: z.iso.date().optional(),
+  unread: z.boolean().default(false),
+  limit: z.number().int().min(1).max(50).default(20),
+};
+export const folderNeedsMailbox = (b: { folder?: string | undefined; mailboxId?: string | undefined }) =>
+  b.folder === undefined || b.mailboxId !== undefined;
+export const folderNeedsMailboxMessage = { message: 'folder needs a mailboxId' };
+
+/** What the search service takes, from the fields above. */
+export function searchCriteria(b: {
+  query?: string | undefined;
+  from?: string | undefined;
+  to?: string | undefined;
+  subject?: string | undefined;
+  since?: string | undefined;
+  before?: string | undefined;
+  unread: boolean;
+}): SearchCriteria {
+  return {
+    words: searchWords(b.query),
+    from: b.from,
+    to: b.to,
+    subject: b.subject,
+    since: b.since ? new Date(b.since) : undefined,
+    before: b.before ? new Date(b.before) : undefined,
+    unread: b.unread,
+  };
+}
+
+export const MAX_BATCH_MESSAGES = 20;
+/** Messages to read in one call. The folder is required: a uid means nothing without it. */
+export const messageRefs = z
+  .array(z.object({ mailboxId: objectIdString, folder: term, uid: z.number().int().min(1) }).strict())
+  .min(1)
+  .max(MAX_BATCH_MESSAGES);
 
 export const trackFields = {
   mailboxId: objectIdString,

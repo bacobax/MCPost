@@ -41,6 +41,7 @@ const envSchema = z.object({
   /** Rate limits (SPEC §9): requests per client IP per window. */
   RATE_LIMIT_AUTH_MAX: z.coerce.number().int().min(1).default(10),
   RATE_LIMIT_ADMIN_MAX: z.coerce.number().int().min(1).default(30),
+  RATE_LIMIT_MAIL_MAX: z.coerce.number().int().min(1).default(60),
   RATE_LIMIT_WINDOW: z.string().min(1).default('1 minute'),
 
   /** Signs session access tokens (HS256, SPEC §1.3). */
@@ -85,6 +86,8 @@ export interface AppConfig {
   rateLimit: {
     authMax: number;
     adminMax: number;
+    /** Search, batch read and conversation, per user. */
+    mailMax: number;
     window: string;
   };
   auth: {
@@ -118,6 +121,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     rateLimit: {
       authMax: e.RATE_LIMIT_AUTH_MAX,
       adminMax: e.RATE_LIMIT_ADMIN_MAX,
+      mailMax: e.RATE_LIMIT_MAIL_MAX,
       window: e.RATE_LIMIT_WINDOW,
     },
     auth: {

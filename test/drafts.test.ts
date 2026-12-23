@@ -31,6 +31,15 @@ describe('drafts', () => {
   }
 
   const reader: MailReader = {
+    async search() {
+      return { items: [], total: 0, truncated: false };
+    },
+    async folders() {
+      return [];
+    },
+    async getMany(_access, refs) {
+      return refs.map(() => 'not_found' as const);
+    },
     async list() { return []; },
     async get() { return null; },
     async findByMessageId() { await interrupt(); return chain ? { references: chain } : null; },

@@ -30,7 +30,32 @@ import type { Watcher } from './watcher.js';
  * References (and Gmail's own thread id). NEVER by subject.
  */
 
+/** A message of a conversation that is read but not stored. */
+export interface ConversationMessage {
+  folder: string;
+  uid: number;
+  messageId: string | null;
+  inReplyTo: string | null;
+  from: string[];
+  to: string[];
+  cc: string[];
+  date: string | null;
+  subject: string;
+  text: string;
+}
+
+export interface ConversationView {
+  mailboxId: string;
+  subject: string;
+  participants: string[];
+  /** Messages found; `messages` holds the newest of them, oldest first. */
+  total: number;
+  messages: ConversationMessage[];
+}
+
 export interface ThreadService {
+  /** The conversation around one message, read from the provider. Stores and watches nothing. */
+  read(userId: ObjectId, mailboxId: ObjectId, opts: { folder: string; uid: number; limit: number }): Promise<ConversationView>;
   /** created = false: the conversation was already tracked, and is returned as it is. */
   track(userId: ObjectId, mailboxId: ObjectId, messageId: string): Promise<{ thread: ThreadSummary; created: boolean }>;
   list(userId: ObjectId, filter: ThreadFilter): Promise<ThreadSummary[]>;
@@ -159,6 +184,21 @@ async function walkConversation(session: ThreadSession, folders: string[], messa
   return result(walk, null, messageId);
 }
 
+/** The bodies of the given messages, one FETCH per folder. */
+async function loadMessages(session: ThreadSession, found: Found[]) {
+  const messages: Array<Omit<ThreadMessageDoc, '_id' | 'threadId' | 'userId' | 'mailboxId'>> = [];
+  for (const folder of new Set(found.map((m) => m.folder))) {
+    const inFolder = found.filter((m) => m.folder === folder);
+    for (const content of await session.contents(folder, inFolder.map((m) => m.header.uid))) {
+      const header = inFolder.find((m) => m.header.uid === content.uid)?.header;
+      if (!header) continue;
+      const { uid, ...rest } = content;
+      messages.push({ ...rest, uid, folder, messageId: header.messageId, inReplyTo: header.inReplyTo, references: header.references });
+    }
+  }
+  return messages.sort((a, b) => (a.date?.getTime() ?? 0) - (b.date?.getTime() ?? 0));
+}
+
 export function createThreadService(
   db: Db,
   mailboxes: MailboxService,
@@ -169,6 +209,55 @@ export function createThreadService(
   const notFound = () => new AppError(404, 'not_found', 'Thread not found');
 
   return {
+    async read(userId, mailboxId, { folder, uid, limit }) {
+      const creds = await mailboxes.credentials(userId, mailboxId);
+      if (!creds) throw new AppError(404, 'not_found', 'Mailbox not found');
+      const provider = getProvider(creds.provider);
+
+      const loaded = await source.open({ provider, address: creds.address, password: creds.password }, async (session) => {
+        let header: ThreadHeader | undefined;
+        try {
+          [header] = await session.headers(folder, [uid]);
+        } catch (err) {
+          const e = err as { mailboxMissing?: boolean; serverResponseCode?: unknown };
+          if (e.mailboxMissing || e.serverResponseCode === 'NONEXISTENT') {
+            throw new AppError(404, 'folder_not_found', 'That folder does not exist in this mailbox');
+          }
+          throw err;
+        }
+        if (!header) return null;
+
+        const alone: Found[] = [{ folder, header }];
+        const id = header.messageId;
+        let found = alone;
+        // Without a usable Message-ID there is nothing to link by.
+        if (id && MESSAGE_ID.test(id)) {
+          const { all, sent } = await session.folders();
+          const native = provider.nativeThreads && all ? await nativeConversation(session, all, id) : null;
+          // The message's own folder is walked too: it may be neither INBOX nor Sent.
+          const folders = [...new Set(['INBOX', ...(sent ? [sent] : []), folder])];
+          found = (native ?? (await walkConversation(session, folders, id)))?.messages ?? alone;
+        }
+
+        // The newest, always with the one asked about.
+        const isAsked = (f: Found) => (f.folder === folder && f.header.uid === uid) || (id !== null && f.header.messageId === id);
+        const byDate = [...found].sort((a, b) => (a.header.date?.getTime() ?? 0) - (b.header.date?.getTime() ?? 0));
+        let newest = byDate.slice(-limit);
+        const asked = byDate.find(isAsked);
+        if (asked && !newest.includes(asked)) newest = [asked, ...newest.slice(1)];
+        return { total: found.length, messages: await loadMessages(session, newest) };
+      });
+
+      if (!loaded) throw new AppError(404, 'not_found', 'Message not found');
+      return {
+        mailboxId: mailboxId.toHexString(),
+        subject: loaded.messages[0]?.subject ?? '',
+        participants: mergeParticipants([], loaded.messages.flatMap((m) => [...m.from, ...m.to, ...m.cc])),
+        total: loaded.total,
+        messages: loaded.messages.map(({ references: _references, date, ...m }) => ({ ...m, date: date?.toISOString() ?? null })),
+      };
+    },
+
     async track(userId, mailboxId, messageId) {
       const creds = await mailboxes.credentials(userId, mailboxId);
       if (!creds) throw new AppError(404, 'not_found', 'Mailbox not found');
@@ -203,17 +292,7 @@ export function createThreadService(
         });
         if (existing) return { existing };
 
-        const messages: Array<Omit<ThreadMessageDoc, '_id' | 'threadId' | 'userId' | 'mailboxId'>> = [];
-        for (const folder of new Set(conversation.messages.map((m) => m.folder))) {
-          const inFolder = conversation.messages.filter((m) => m.folder === folder);
-          const contents = await session.contents(folder, inFolder.map((m) => m.header.uid));
-          for (const content of contents) {
-            const header = inFolder.find((m) => m.header.uid === content.uid)?.header;
-            if (!header) continue;
-            const { uid, ...rest } = content;
-            messages.push({ ...rest, uid, folder, messageId: header.messageId, inReplyTo: header.inReplyTo, references: header.references });
-          }
-        }
+        const messages = await loadMessages(session, conversation.messages);
         return { conversation, messages };
       });
 
@@ -221,7 +300,6 @@ export function createThreadService(
       if ('existing' in loaded) return { thread: loaded.existing, created: false };
 
       const { conversation, messages } = loaded;
-      messages.sort((a, b) => (a.date?.getTime() ?? 0) - (b.date?.getTime() ?? 0));
       const now = new Date();
       const thread: ThreadDoc = {
         _id: new ObjectId(),

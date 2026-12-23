@@ -1,0 +1,29 @@
+meta {
+  name: Search with a folder and no mailbox
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/messages/search
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "folder": "INBOX"
+  }
+}
+
+tests {
+  test("returns 400", function () {
+    expect(res.getStatus()).to.equal(400);
+  });
+}
+
+docs {
+  POST /messages/search — SPEC §4.1
+  
+  A folder needs a mailboxId: 400.
+}

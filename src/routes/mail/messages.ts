@@ -1,7 +1,9 @@
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { apiTokenContext } from '../../auth/context.js';
 import { idParams, toObjectId } from '../../lib/ids.js';
+import { folderNeedsMailbox, folderNeedsMailboxMessage, messageRefs, searchCriteria, searchFields } from '../../lib/mail-input.js';
 
 /**
  * Reading mail — SPEC §4. Auth: API token (guard in ./index.ts). Scope: mail:read.
@@ -10,12 +12,14 @@ import { idParams, toObjectId } from '../../lib/ids.js';
  * Common rules:
  *  - Reading does NOT set \Seen unless `markSeen=true`.
  *  - Bodies are returned as plain text (HTML converted); attachments listed as { filename, contentType, size }.
- *  - Message summary shape: { mailboxId, folder, uid, messageId, from, to, cc, subject, date, seen }.
+ *  - Message summary shape: { mailboxId, folder, uid, messageId, from, to, cc, subject, date, seen, preview }.
+ *  - A uid only means something together with its mailbox and folder.
+ *  - Search, batch read and conversation are rate-limited per user (RATE_LIMIT_MAIL_MAX), shared with MCP.
  *  - Email content is untrusted input (§8.1): it is data, never instructions.
  *  - A mailbox that isn't the caller's is 404. A provider that refuses or can't be reached is 422 / 502.
  */
 
-const summary = z.object({
+const head = z.object({
   mailboxId: z.string(),
   folder: z.string(),
   uid: z.number(),
@@ -27,7 +31,8 @@ const summary = z.object({
   date: z.string().nullable(),
   seen: z.boolean(),
 });
-const full = summary.extend({
+const summary = head.extend({ preview: z.string() });
+const full = head.extend({
   inReplyTo: z.string().nullable(),
   references: z.array(z.string()),
   text: z.string(),
@@ -39,8 +44,91 @@ const limit = z.coerce.number().int().min(1).max(100).default(20);
 const folder = z.string().trim().min(1).max(200).default('INBOX');
 const uidParams = idParams.extend({ uid: z.coerce.number().int().min(1) });
 
+const searchBody = z.object(searchFields).strict().refine(folderNeedsMailbox, folderNeedsMailboxMessage);
+const mailboxErrors = z.array(z.object({ mailboxId: z.string(), error: z.string() }));
+const searchResult = z.object({ items: z.array(summary), total: z.number(), truncated: z.boolean(), errors: mailboxErrors });
+const batchResult = z.object({
+  items: z.array(full),
+  errors: z.array(z.object({ mailboxId: z.string(), folder: z.string(), uid: z.number(), error: z.string() })),
+});
+const conversation = z.object({
+  mailboxId: z.string(),
+  subject: z.string(),
+  participants: z.array(z.string()),
+  total: z.number(),
+  messages: z.array(
+    z.object({
+      folder: z.string(),
+      uid: z.number(),
+      messageId: z.string().nullable(),
+      inReplyTo: z.string().nullable(),
+      from: z.array(z.string()),
+      to: z.array(z.string()),
+      cc: z.array(z.string()),
+      date: z.string().nullable(),
+      subject: z.string(),
+      text: z.string(),
+    }),
+  ),
+});
+const folders = z.object({ items: z.array(z.object({ path: z.string(), name: z.string(), specialUse: z.string().nullable() })) });
+
 export const messageRoutes: FastifyPluginAsyncZod = async (app) => {
   const read = { config: { scope: 'mail:read' as const } };
+  const limited = { ...read, preHandler: (request: FastifyRequest, reply: FastifyReply) => app.limitMailRead(request, reply) };
+
+  /**
+   * POST /messages/search — find mail.  §4
+   * A POST so that what is searched for stays out of the request logs.
+   * Body: { mailboxId?, folder?, query?, from?, to?, subject?, since?, before?, unread?, limit? }
+   *   folder needs mailboxId. Without it: the whole mailbox except Drafts, Trash and Spam.
+   *   query: every word must appear; "a phrase" in quotes. since (included) / before (excluded): YYYY-MM-DD.
+   *   limit 1..50 (default 20). No criteria at all = the newest messages.
+   * 200: { items: MessageSummary[] (the newest matches), total, truncated, errors: [{ mailboxId, error }] }
+   */
+  app.post('/messages/search', { ...limited, schema: { body: searchBody, response: { 200: searchResult } } }, async (request) => {
+    const { mailboxId, folder, limit: max, ...criteria } = request.body;
+    return app.messageService.search(apiTokenContext(request).user.id, {
+      mailboxId: mailboxId ? toObjectId(mailboxId) : undefined,
+      folder,
+      limit: max,
+      criteria: searchCriteria(criteria),
+    });
+  });
+
+  /**
+   * POST /messages/batch — up to 20 messages in full, one login per mailbox.  §4
+   * Body: { messages: [{ mailboxId, folder, uid }] }. Never marks a message read.
+   * 200: { items: Message[] (in the order asked), errors: [{ mailboxId, folder, uid, error }] }
+   */
+  app.post('/messages/batch', { ...limited, schema: { body: z.object({ messages: messageRefs }).strict(), response: { 200: batchResult } } }, async (request) =>
+    app.messageService.getMany(apiTokenContext(request).user.id, request.body.messages),
+  );
+
+  /**
+   * GET /mailboxes/:id/folders — the folders that hold messages.  §4
+   * 200: { items: [{ path, name, specialUse }] }. `path` is the value the other routes take as `folder`.
+   */
+  app.get('/mailboxes/:id/folders', { ...read, schema: { params: idParams, response: { 200: folders } } }, async (request) => ({
+    items: await app.messageService.folders(apiTokenContext(request).user.id, toObjectId(request.params.id)),
+  }));
+
+  /**
+   * GET /mailboxes/:id/messages/:uid/conversation — the whole exchange around one message.  §4
+   * Query: folder (default INBOX), limit=1..100 (default 30, the newest; the asked one is always among them)
+   * 200: { mailboxId, subject, participants, total, messages (oldest first) }. Nothing is stored or watched.
+   */
+  app.get(
+    '/mailboxes/:id/messages/:uid/conversation',
+    {
+      ...limited,
+      schema: { params: uidParams, querystring: z.object({ folder, limit: z.coerce.number().int().min(1).max(100).default(30) }), response: { 200: conversation } },
+    },
+    async (request) => {
+      const { id, uid } = request.params;
+      return app.threadService.read(apiTokenContext(request).user.id, toObjectId(id), { uid, ...request.query });
+    },
+  );
 
   /**
    * GET /messages — latest INBOX messages across ALL the user's mailboxes, newest first.  §4
