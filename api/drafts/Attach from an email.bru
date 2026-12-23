@@ -16,7 +16,7 @@ body:json {
 
 script:pre-request {
   // Needs a real email with an attachment: set attachmentUid in your own (git-ignored) Bruno environment.
-  if (!bru.getEnvVar("attachmentUid") || !/^[a-f0-9]{24}$/.test(bru.getVar("mailboxId") || "")) {
+  if (!bru.getVar("draftId") || !bru.getEnvVar("attachmentUid") || !/^[a-f0-9]{24}$/.test(bru.getVar("mailboxId") || "")) {
     bru.runner.skipRequest();
   } else {
     bru.setVar("attachmentUid", bru.getEnvVar("attachmentUid"));
