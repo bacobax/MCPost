@@ -7,7 +7,7 @@
  * and only TypeScript that can be stripped.
  */
 import { parentPort, workerData, type MessagePort } from 'node:worker_threads';
-import { getDocumentProxy } from 'unpdf';
+import { definePDFJSModule, getDocumentProxy } from 'unpdf';
 
 export interface PdfJob {
   bytes: Uint8Array;
@@ -22,12 +22,15 @@ export type PdfAnswer =
   | { error: 'password_protected' | 'no_text' | 'not_readable_here' };
 
 async function read({ bytes, fromPage, maxChars, maxPages }: PdfJob): Promise<PdfAnswer> {
+  // The parser is loaded on first use. Named here, in our own code, so that a file tracer follows it.
+  definePDFJSModule(() => import('unpdf/pdfjs'));
   // Text only: no system fonts, no font faces, and nothing but errors on the console.
   const pdf = await getDocumentProxy(bytes, { verbosity: 0, useSystemFonts: false, disableFontFace: true });
   const found: string[] = [];
   let length = 0;
   let truncated = false;
   let nextPage: number | null = null;
+  let anyText = false;
   for (let number = fromPage; number <= pdf.numPages; number++) {
     if (number - fromPage >= maxPages) {
       nextPage = number;
@@ -40,13 +43,14 @@ async function read({ bytes, fromPage, maxChars, maxPages }: PdfJob): Promise<Pd
       .join('')
       .trim();
     page.cleanup();
-    if (!text) continue;
+    // A page without text is named, so that a typed cover over scanned annexes doesn't pass for the whole file.
+    const marked = text ? `[page ${number}]\n${text}` : `[page ${number}: no text, possibly a scan]`;
     // Whole pages only, except when the first one is too long by itself.
-    if (found.length > 0 && length + text.length > maxChars) {
+    if (found.length > 0 && length + marked.length > maxChars) {
       nextPage = number;
       break;
     }
-    const marked = `[page ${number}]\n${text}`;
+    anyText ||= text !== '';
     found.push(marked.slice(0, maxChars));
     length += marked.length;
     if (marked.length > maxChars) {
@@ -56,7 +60,7 @@ async function read({ bytes, fromPage, maxChars, maxPages }: PdfJob): Promise<Pd
     }
   }
   // Nothing on any page: most likely a scan.
-  if (found.length === 0 && fromPage === 1 && nextPage === null) return { error: 'no_text' };
+  if (!anyText && fromPage === 1 && nextPage === null) return { error: 'no_text' };
   return { text: found.join('\n\n'), pages: pdf.numPages, nextPage, truncated };
 }
 

@@ -7,9 +7,9 @@ import { pdf, pdfBomb } from './pdf-files.js';
 const read = (data: Buffer, fromPage = 1, maxChars = 1000) => readPdf(data, { fromPage, maxChars });
 
 describe('readPdf', () => {
-  it('gives the text page by page, skipping pages that have none', async () => {
+  it('gives the text page by page, and names the pages that have none', async () => {
     expect(await read(pdf(['Hello (world)', '', 'Page three']))).toEqual({
-      text: '[page 1]\nHello (world)\n\n[page 3]\nPage three',
+      text: '[page 1]\nHello (world)\n\n[page 2: no text, possibly a scan]\n\n[page 3]\nPage three',
       pages: 3,
       nextPage: null,
       truncated: false,
