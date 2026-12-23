@@ -37,6 +37,7 @@ export const ROUTES: Array<[method: string, url: string, spec: string, guard: Gu
   ['GET', '/mailboxes/0123456789abcdef01234567/folders', '§4', 'apiToken'],
   ['POST', '/messages/search', '§4', 'apiToken'],
   ['POST', '/messages/batch', '§4', 'apiToken'],
+  ['POST', '/messages/organize', '§4.3', 'apiToken'],
   // drafts — §5
   ['POST', '/mailboxes/0123456789abcdef01234567/drafts', '§5', 'apiToken'],
   ['GET', '/drafts', '§5', 'apiToken'],

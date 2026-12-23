@@ -30,6 +30,7 @@ const NEEDS: Record<string, Scope | Scope[] | null> = {
   'GET /mailboxes/:id/folders': 'mail:read',
   'POST /messages/search': 'mail:read',
   'POST /messages/batch': 'mail:read',
+  'POST /messages/organize': 'mail:organize',
   'POST /mailboxes/:id/drafts': 'drafts:write',
   'GET /drafts': 'drafts:write',
   'GET /drafts/:id': 'drafts:write',

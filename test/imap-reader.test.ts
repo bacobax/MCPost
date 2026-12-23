@@ -1,6 +1,7 @@
 import net, { type AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { getProvider, type MailProvider } from '../src/providers/index.js';
+import { imapMailOrganizer } from '../src/services/mail-organizer.js';
 import { imapMailReader, previewOf, PREVIEW_CHARS, type MailAccess, type SearchCriteria } from '../src/services/mail-reader.js';
 
 /**
@@ -18,6 +19,8 @@ interface Fake {
   /** Header lines after the generated ones, e.g. Content-Type. */
   headers?: string[];
   body?: string;
+  /** Gmail's message id, the same in every folder that shows the message. */
+  gmid?: string;
   /** RFC822.SIZE, to pretend a message is large. */
   size?: number;
   structure?: string;
@@ -38,6 +41,7 @@ interface Folder {
 }
 
 let folders: Folder[] = [];
+let capabilities = '';
 const commands: string[] = [];
 
 const head = (m: Fake) =>
@@ -47,6 +51,7 @@ const day = (m: Fake) => m.date ?? `0${(m.uid % 9) + 1}-Jan-2026 10:00:00 +0000`
 
 function fetchReply(m: Fake, seq: number, items: string): string {
   const out = [`UID ${m.uid}`];
+  if (items.includes('X-GM-MSGID') && m.gmid) out.push(`X-GM-MSGID ${m.gmid}`);
   if (items.includes('FLAGS')) out.push(`FLAGS (${m.flags ?? ''})`);
   if (items.includes('INTERNALDATE')) out.push(`INTERNALDATE "${day(m)}"`);
   if (items.includes('RFC822.SIZE')) out.push(`RFC822.SIZE ${m.size ?? Buffer.byteLength(head(m) + (m.body ?? ''))}`);
@@ -67,6 +72,12 @@ function fetchReply(m: Fake, seq: number, items: string): string {
   }
   return `* ${seq} FETCH (${out.join(' ')})\r\n`;
 }
+
+const expand = (set: string) =>
+  set.split(',').flatMap((range) => {
+    const [a, b = a] = range.split(':').map(Number) as [number, number?];
+    return Array.from({ length: b - a + 1 }, (_, i) => a + i);
+  });
 
 function startServer(): Promise<{ port: number; close: () => Promise<void> }> {
   const sockets = new Set<net.Socket>();
@@ -91,7 +102,7 @@ function startServer(): Promise<{ port: number; close: () => Promise<void> }> {
         const ok = (text = 'done') => socket.write(`${tag} OK ${text}\r\n`);
         switch (command) {
           case 'CAPABILITY':
-            socket.write('* CAPABILITY IMAP4rev1 SPECIAL-USE\r\n');
+            socket.write(`* CAPABILITY IMAP4rev1 SPECIAL-USE${capabilities ? ` ${capabilities}` : ''}\r\n`);
             ok();
             break;
           case 'LIST':
@@ -126,21 +137,32 @@ function startServer(): Promise<{ port: number; close: () => Promise<void> }> {
               socket.write(`${tag} NO cannot search\r\n`);
               break;
             }
-            const hits = open?.hits ?? open?.messages.map((m) => m.uid) ?? [];
+            const uidSet = /^UID ([\d,:]+)$/.exec(args)?.[1];
+            const gmid = /X-GM-MSGID (\d+)/.exec(args)?.[1];
+            const hits = uidSet
+              ? (open?.messages ?? []).map((m) => m.uid).filter((u) => expand(uidSet).includes(u))
+              : gmid
+                ? (open?.messages ?? []).filter((m) => m.gmid === gmid).map((m) => m.uid)
+                : (open?.hits ?? open?.messages.map((m) => m.uid) ?? []);
             socket.write(`* SEARCH${hits.map((h) => ` ${h}`).join('')}\r\n`);
             ok();
             break;
           }
           case 'FETCH': {
             const [set = '', ...items] = args.split(' ');
-            const uids = set.split(',').flatMap((range) => {
-              const [a, b = a] = range.split(':').map(Number) as [number, number?];
-              return Array.from({ length: b - a + 1 }, (_, i) => a + i);
-            });
+            const uids = expand(set);
             open?.messages.forEach((m, i) => {
               if (uids.includes(m.uid)) socket.write(fetchReply(m, i + 1, items.join(' ')));
             });
             ok();
+            break;
+          }
+          case 'MOVE':
+          case 'COPY': {
+            // The new uid is the old one plus 100.
+            const [set = ''] = args.split(' ');
+            const uids = expand(set);
+            socket.write(`${tag} OK [COPYUID 1 ${uids.join(',')} ${uids.map((u) => u + 100).join(',')}] done\r\n`);
             break;
           }
           case 'LOGOUT':
@@ -177,6 +199,7 @@ describe('imapMailReader against a fake server', () => {
   beforeEach(() => {
     commands.length = 0;
     folders = [];
+    capabilities = '';
   });
 
   const access = (provider: 'gmail' | 'aruba' = 'aruba'): MailAccess => {
@@ -332,6 +355,85 @@ describe('imapMailReader against a fake server', () => {
     expect(res.map((r) => (typeof r === 'string' ? r : r.text.trim()))).toEqual(['two', 'archived', 'not_found', 'folder_not_found', 'one']);
     expect(commands.filter((c) => / (LOGIN|AUTHENTICATE) /.test(c))).toHaveLength(1);
     expect(commands.filter((c) => c.includes('STORE'))).toEqual([]);
+  });
+});
+
+describe('imapMailOrganizer against a fake server', () => {
+  let server: Awaited<ReturnType<typeof startServer>>;
+  beforeAll(async () => {
+    server = await startServer();
+  });
+  afterAll(() => server.close());
+  beforeEach(() => {
+    commands.length = 0;
+    folders = [];
+    capabilities = 'MOVE UIDPLUS';
+  });
+
+  const access = (provider: 'gmail' | 'aruba' = 'aruba'): MailAccess => {
+    const at: MailProvider = { ...getProvider(provider), imap: { host: '127.0.0.1', port: server.port, secure: false } };
+    return { provider: at, address: 'a@x.test', password: 'pw' };
+  };
+  const inbox = (...messages: Fake[]): Folder => ({ path: 'INBOX', messages });
+  const trash: Folder = { path: 'Cestino', use: '\\Trash', messages: [] };
+  const sent = (name: string) => commands.map((c) => c.replace(/^\S+ /, '')).filter((c) => new RegExp(`^(UID )?${name}\\b`).test(c));
+  const at = (uid: number, folder = 'INBOX') => ({ folder, uid });
+
+  it('trash moves to the Trash folder and says the new uid; nothing is expunged', async () => {
+    folders = [inbox({ uid: 1 }, { uid: 2 }), trash];
+    expect(await imapMailOrganizer.apply(access(), [at(2), at(9), at(1, 'Nope')], { type: 'trash' })).toEqual([
+      { folder: 'Cestino', uid: 102 },
+      'not_found',
+      'folder_not_found',
+    ]);
+    expect(sent('MOVE')).toEqual(['UID MOVE 2 Cestino']);
+    expect(sent('EXPUNGE')).toEqual([]);
+    expect(sent('STORE')).toEqual([]);
+  });
+
+  it('refuses to move on a server with neither MOVE nor UIDPLUS, and touches nothing', async () => {
+    capabilities = '';
+    folders = [inbox({ uid: 1 }), trash];
+    await expect(imapMailOrganizer.apply(access(), [at(1)], { type: 'trash' })).rejects.toMatchObject({ statusCode: 422, code: 'move_not_supported' });
+    for (const command of ['MOVE', 'COPY', 'STORE', 'EXPUNGE']) expect(sent(command), command).toEqual([]);
+  });
+
+  it('with UIDPLUS but no MOVE only the named message is expunged', async () => {
+    capabilities = 'UIDPLUS';
+    folders = [inbox({ uid: 1 }, { uid: 2 }), trash];
+    await imapMailOrganizer.apply(access(), [at(1)], { type: 'trash' });
+    expect(sent('COPY')).toEqual(['UID COPY 1 Cestino']);
+    expect(sent('EXPUNGE')).toEqual(['UID EXPUNGE 1']);
+  });
+
+  it('marks read and unread without moving', async () => {
+    folders = [inbox({ uid: 1 })];
+    expect(await imapMailOrganizer.apply(access(), [at(1)], { type: 'mark_read' })).toEqual([{ folder: 'INBOX', uid: 1 }]);
+    await imapMailOrganizer.apply(access(), [at(1)], { type: 'mark_unread' });
+    expect(sent('STORE')).toEqual([expect.stringMatching(/^UID STORE 1 \+FLAGS(\.SILENT)? \(\\Seen\)$/), expect.stringMatching(/^UID STORE 1 -FLAGS(\.SILENT)? \(\\Seen\)$/)]);
+    expect(sent('MOVE')).toEqual([]);
+  });
+
+  it('archive needs an Archive folder; a move needs a folder that exists', async () => {
+    folders = [inbox({ uid: 1 }), trash];
+    await expect(imapMailOrganizer.apply(access(), [at(1)], { type: 'archive' })).rejects.toMatchObject({ statusCode: 422, code: 'folder_not_found' });
+    await expect(imapMailOrganizer.apply(access(), [at(1)], { type: 'move', to: 'Nope' })).rejects.toMatchObject({ statusCode: 404 });
+    folders.push({ path: 'Archivio', use: '\\Archive', messages: [] });
+    expect(await imapMailOrganizer.apply(access(), [at(1)], { type: 'archive' })).toEqual([{ folder: 'Archivio', uid: 101 }]);
+  });
+
+  it('Gmail archive takes the message out of INBOX, also when it was named from All Mail', async () => {
+    capabilities = 'MOVE UIDPLUS X-GM-EXT-1';
+    const all: Folder = { path: '[Gmail]/All Mail', use: '\\All', messages: [{ uid: 40, gmid: '777' }, { uid: 41, gmid: '888' }] };
+    folders = [inbox({ uid: 5, gmid: '777' }), all];
+    expect(await imapMailOrganizer.apply(access('gmail'), [at(40, all.path), at(41, all.path)], { type: 'archive' })).toEqual([
+      { folder: all.path, uid: 40 },
+      { folder: all.path, uid: 41 },
+    ]);
+    // Only the one that was in INBOX is moved.
+    expect(sent('MOVE')).toEqual(['UID MOVE 5 "[Gmail]/All Mail"']);
+    commands.length = 0;
+    expect(await imapMailOrganizer.apply(access('gmail'), [at(5)], { type: 'archive' })).toEqual([{ folder: all.path, uid: 105 }]);
   });
 });
 

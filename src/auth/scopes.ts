@@ -8,6 +8,7 @@ export const SCOPES = [
   'threads:read', //    read tracked threads
   'threads:write', //   track and untrack threads
   'mailboxes:write', // register and remove mailboxes
+  'mail:organize', //   mark read, archive, move and trash (never delete for good)
 ] as const;
 
 export type Scope = (typeof SCOPES)[number];
@@ -19,7 +20,7 @@ export type Scope = (typeof SCOPES)[number];
 /** Keeps the scopes that still exist: a stored token may carry one that was removed (`mail:send`). */
 export const knownScopes = (stored: readonly string[]): Scope[] => stored.filter((s): s is Scope => (SCOPES as readonly string[]).includes(s));
 
-/** Default scopes for a token meant for an LLM: no mailbox registration. */
+/** Default scopes for a token meant for an LLM: no mailbox registration, and no changes to existing mail. */
 export const LLM_PRESET: readonly Scope[] = [
   'mail:read',
   'drafts:write',

@@ -1,0 +1,41 @@
+meta {
+  name: Organise messages
+  type: http
+  seq: 20
+}
+
+post {
+  url: {{baseUrl}}/messages/organize
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "action": "mark_read",
+    "messages": [{ "mailboxId": "{{mailboxId}}", "folder": "INBOX", "uid": {{organizeUid}} }]
+  }
+}
+
+script:pre-request {
+  // Changes real mail (marks one message read). Only runs when you set confirmOrganize to "yes" and
+  // organizeUid to a message of the mailbox, in your own (git-ignored) Bruno environment.
+  if (bru.getEnvVar("confirmOrganize") !== "yes" || !/^[a-f0-9]{24}$/.test(bru.getVar("mailboxId") || "")) {
+    bru.runner.skipRequest();
+  } else {
+    bru.setVar("organizeUid", bru.getEnvVar("organizeUid"));
+  }
+}
+
+tests {
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().items).to.have.length(1);
+  });
+}
+
+docs {
+  POST /messages/organize — SPEC §4.3
+
+  Scope mail:organize. Actions: mark_read, mark_unread, archive, move (with `to`), trash.
+}

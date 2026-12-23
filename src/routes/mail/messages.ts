@@ -3,7 +3,15 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { apiTokenContext } from '../../auth/context.js';
 import { idParams, toObjectId } from '../../lib/ids.js';
-import { folderNeedsMailbox, folderNeedsMailboxMessage, messageRefs, searchCriteria, searchFields } from '../../lib/mail-input.js';
+import {
+  destination,
+  folderNeedsMailbox,
+  folderNeedsMailboxMessage,
+  messageRefs,
+  organizeRefs,
+  searchCriteria,
+  searchFields,
+} from '../../lib/mail-input.js';
 
 /**
  * Reading mail — SPEC §4. Auth: API token (guard in ./index.ts). Scope: mail:read.
@@ -74,6 +82,16 @@ const conversation = z.object({
 });
 const folders = z.object({ items: z.array(z.object({ path: z.string(), name: z.string(), specialUse: z.string().nullable() })) });
 
+const organizeBody = z.discriminatedUnion('action', [
+  z.object({ action: z.enum(['mark_read', 'mark_unread', 'archive', 'trash']), messages: organizeRefs }).strict(),
+  z.object({ action: z.literal('move'), to: destination, messages: organizeRefs }).strict(),
+]);
+const ref = { mailboxId: z.string(), folder: z.string(), uid: z.number() };
+const organizeResult = z.object({
+  items: z.array(z.object({ ...ref, newFolder: z.string(), newUid: z.number().nullable() })),
+  errors: z.array(z.object({ ...ref, error: z.string() })),
+});
+
 export const messageRoutes: FastifyPluginAsyncZod = async (app) => {
   const read = { config: { scope: 'mail:read' as const } };
   const limited = { ...read, preHandler: (request: FastifyRequest, reply: FastifyReply) => app.limitMailRead(request, reply) };
@@ -104,6 +122,29 @@ export const messageRoutes: FastifyPluginAsyncZod = async (app) => {
    */
   app.post('/messages/batch', { ...limited, schema: { body: z.object({ messages: messageRefs }).strict(), response: { 200: batchResult } } }, async (request) =>
     app.messageService.getMany(apiTokenContext(request).user.id, request.body.messages),
+  );
+
+  /**
+   * POST /messages/organize — mark, archive, move or trash up to 50 messages.  §4.3
+   * Scope: mail:organize. Rate-limited like the reads.
+   * Body: { action: 'mark_read' | 'mark_unread' | 'archive' | 'trash' | 'move', messages: [{ mailboxId, folder, uid }],
+   *         to? (the destination folder, only and always with 'move') }
+   * 200: { items: [{ mailboxId, folder, uid, newFolder, newUid }], errors: [{ mailboxId, folder, uid, error }] }
+   *   newUid is null when the server does not say it. Nothing is ever deleted for good.
+   * No Archive or Trash folder → 422 folder_not_found; a server without MOVE or UIDPLUS → 422 move_not_supported.
+   */
+  app.post(
+    '/messages/organize',
+    {
+      config: { scope: 'mail:organize' },
+      preHandler: (request: FastifyRequest, reply: FastifyReply) => app.limitMailRead(request, reply),
+      schema: { body: organizeBody, response: { 200: organizeResult } },
+    },
+    async (request) => {
+      const { messages } = request.body;
+      const action = request.body.action === 'move' ? { type: 'move' as const, to: request.body.to } : { type: request.body.action };
+      return app.messageService.organize(apiTokenContext(request).user.id, messages, action);
+    },
   );
 
   /**

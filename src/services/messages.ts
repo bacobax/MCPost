@@ -3,6 +3,7 @@ import { toObjectId } from '../lib/ids.js';
 import { AppError } from '../lib/errors.js';
 import { getProvider } from '../providers/index.js';
 import type { MailboxService } from './mailboxes.js';
+import type { MailOrganizer, OrganizeAction, OrganizeOutcome } from './mail-organizer.js';
 import type { MailAccess, MailFolder, MailReader, MessageFull, MessageRef, MessageSummary, ReadOutcome, SearchCriteria } from './mail-reader.js';
 
 /** Reading mail — SPEC §4. Looks up the caller's mailbox (404 if not theirs) and asks the reader. */
@@ -19,7 +20,14 @@ export interface SearchResponse {
   errors: Array<{ mailboxId: string; error: string }>;
 }
 
+export interface OrganizeResponse {
+  items: Array<MailboxMessageRef & { newFolder: string; newUid: number | null }>;
+  errors: Array<MailboxMessageRef & { error: string }>;
+}
+
 export interface MessageService {
+  /** Marks, archives, moves or trashes. Items and errors keep the order asked for. */
+  organize(userId: ObjectId, refs: MailboxMessageRef[], action: OrganizeAction): Promise<OrganizeResponse>;
   /** Without a mailbox, all of them: one that fails lands in `errors`. */
   search(userId: ObjectId, opts: { mailboxId?: ObjectId | undefined; folder?: string | undefined; criteria: SearchCriteria; limit: number }): Promise<SearchResponse>;
   /** Items come in the order asked for; what could not be read is in `errors`. */
@@ -38,7 +46,7 @@ export interface MessageService {
   latest(userId: ObjectId, mailboxId: ObjectId): Promise<FullMessageWithMailbox>;
 }
 
-export function createMessageService(mailboxes: MailboxService, reader: MailReader): MessageService {
+export function createMessageService(mailboxes: MailboxService, reader: MailReader, organizer: MailOrganizer): MessageService {
   async function accessFor(userId: ObjectId, mailboxId: ObjectId): Promise<MailAccess> {
     const creds = await mailboxes.credentials(userId, mailboxId);
     if (!creds) throw new AppError(404, 'not_found', 'Mailbox not found');
@@ -102,6 +110,35 @@ export function createMessageService(mailboxes: MailboxService, reader: MailRead
           return typeof result === 'string' ? [{ ...ref, error: result }] : [];
         }),
       };
+    },
+
+    async organize(userId, refs, action) {
+      // A mailbox that isn't the caller's answers 404 before anything anywhere is changed.
+      const access = new Map<string, MailAccess>();
+      for (const mailboxId of new Set(refs.map((r) => r.mailboxId))) {
+        access.set(mailboxId, await accessFor(userId, toObjectId(mailboxId)));
+      }
+      const results: Array<OrganizeOutcome | string> = refs.map(() => 'internal_error');
+      await Promise.all(
+        [...access].map(async ([mailboxId, box]) => {
+          const mine = [...refs.entries()].filter(([, r]) => r.mailboxId === mailboxId);
+          try {
+            const outcomes = await organizer.apply(box, mine.map(([, r]) => ({ folder: r.folder, uid: r.uid })), action);
+            mine.forEach(([i], n) => (results[i] = outcomes[n] ?? 'not_found'));
+          } catch (err) {
+            // One mailbox asked for: the caller gets its real answer, e.g. "no Archive folder".
+            if (access.size === 1) throw err;
+            mine.forEach(([i]) => (results[i] = codeOf(err)));
+          }
+        }),
+      );
+      const response: OrganizeResponse = { items: [], errors: [] };
+      refs.forEach((ref, i) => {
+        const result = results[i]!;
+        if (typeof result === 'string') response.errors.push({ ...ref, error: result });
+        else response.items.push({ ...ref, newFolder: result.folder, newUid: result.uid });
+      });
+      return response;
     },
 
     async folders(userId, mailboxId) {

@@ -16,6 +16,7 @@ import { createAuthService } from './services/auth.js';
 import { createMailboxService } from './services/mailboxes.js';
 import { verifyMailLogin, type MailVerifier } from './services/mail-verify.js';
 import { imapMailReader, type MailReader } from './services/mail-reader.js';
+import { imapMailOrganizer, type MailOrganizer } from './services/mail-organizer.js';
 import { createMessageService } from './services/messages.js';
 import { imapMailWriter, type MailWriter } from './services/mail-writer.js';
 import { createDraftService } from './services/drafts.js';
@@ -32,6 +33,8 @@ export interface BuildAppOptions {
   mailVerifier?: MailVerifier;
   /** Reads mail over IMAP (SPEC §4). Tests pass a fake, so no socket is opened. */
   mailReader?: MailReader;
+  /** Marks, moves and trashes over IMAP (SPEC §4.3). Tests pass a fake, so no socket is opened. */
+  mailOrganizer?: MailOrganizer;
   /** Saves drafts over IMAP and sends over SMTP (SPEC §5). Tests pass a fake, so no socket is opened. */
   mailWriter?: MailWriter;
   /** The IMAP lookups behind thread tracking (SPEC §6). Tests pass a fake, so no socket is opened. */
@@ -88,7 +91,7 @@ export async function buildApp(config: AppConfig, opts: BuildAppOptions = {}): P
   await ensureIndexes(app.mongo.db);
   app.decorate('authService', createAuthService(app.mongo.db, config, app.log));
   app.decorate('mailboxService', createMailboxService(app.mongo.db, config, opts.mailVerifier ?? verifyMailLogin, app.log));
-  app.decorate('messageService', createMessageService(app.mailboxService, opts.mailReader ?? imapMailReader));
+  app.decorate('messageService', createMessageService(app.mailboxService, opts.mailReader ?? imapMailReader, opts.mailOrganizer ?? imapMailOrganizer));
   app.decorate(
     'draftService',
     createDraftService(app.mongo.db, app.mailboxService, opts.mailReader ?? imapMailReader, opts.mailWriter ?? imapMailWriter, app.log),

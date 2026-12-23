@@ -34,7 +34,7 @@ Requires Node >= 24 (uses `process.loadEnvFile`, `--env-file-if-exists`). `/mcp`
   - `/me/*`: session JWT only
   - mail routes ([src/routes/mail/](src/routes/mail/)): user API token (`mcp_…`) plus a per-route scope
   - `/mcp`: user API token only
-- Scopes live in [src/auth/scopes.ts](src/auth/scopes.ts). A mail route declares its scope in route config: `{ config: { scope: 'mail:read' } }`. `LLM_PRESET` leaves out `mailboxes:write`.
+- Scopes live in [src/auth/scopes.ts](src/auth/scopes.ts). A mail route declares its scope in route config: `{ config: { scope: 'mail:read' } }`. `LLM_PRESET` leaves out `mailboxes:write` and `mail:organize`.
 - [src/config.ts](src/config.ts): env is validated once with zod and mapped to an `AppConfig`.
 - `app.config` and `app.mongo` (`{ client, db }`, from [src/plugins/mongo.ts](src/plugins/mongo.ts)) are decorators; their typing is in [src/types.d.ts](src/types.d.ts). `buildApp` connects to MongoDB and rejects if it can't.
 - Errors: throw `AppError(status, code, message, details?)` from [src/lib/errors.ts](src/lib/errors.ts). The root error handler turns everything into `{ error, message, requestId, ...details }` and never leaks 5xx details.
@@ -50,6 +50,7 @@ These are the design's core. Don't weaken them, and add a test when you touch on
 
 - The admin token is accepted on `/admin/*` only. Anywhere else it gets `403`. It is compared in constant time and never stored, returned or logged.
 - API tokens can never create, rotate or revoke API tokens, because only a session can. Session tokens can't call mail routes or `/mcp`.
+- Organising never deletes for good: no EXPUNGE that could reach another message ([src/services/mail-organizer.ts](src/services/mail-organizer.ts), injectable as `buildApp(config, { mailOrganizer })`).
 - **Only the user's login session sends** (`POST /me/drafts/:id/send`, with the draft revision the user read). There is no send scope, no send tool on MCP (`ToolContext.drafts` doesn't even have `send`), so an LLM can only draft and `request_send`.
 - Every query is filtered by the caller's `userId`. Another user's resource answers `404`, never `403`.
 - Email content is untrusted input (prompt injection). MCP tool results must mark it as data: a new result field counts as email content unless it is added to `TRUSTED` in `untrusted.ts`.

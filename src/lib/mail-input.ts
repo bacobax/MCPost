@@ -114,6 +114,14 @@ export const messageRefs = z
   .min(1)
   .max(MAX_BATCH_MESSAGES);
 
+export const MAX_ORGANIZE_MESSAGES = 50;
+export const organizeRefs = z
+  .array(z.object({ mailboxId: objectIdString, folder: term, uid: z.number().int().min(1) }).strict())
+  .min(1)
+  .max(MAX_ORGANIZE_MESSAGES);
+/** A destination folder, as the folder list gives it. */
+export const destination = term;
+
 export const trackFields = {
   mailboxId: objectIdString,
   messageId: z.string().trim().regex(MESSAGE_ID, 'must look like <id@host>'),

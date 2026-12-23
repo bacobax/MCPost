@@ -84,8 +84,9 @@ Rules:
 | `threads:read` | Read tracked threads |
 | `threads:write` | Track and untrack threads |
 | `mailboxes:write` | Register and remove mailboxes |
+| `mail:organize` | Mark read or unread, archive, move and trash (§4.3) |
 
-The **LLM preset** gives `mail:read`, `drafts:write`, `threads:read` and `threads:write`. It leaves out `mailboxes:write`.
+The **LLM preset** gives `mail:read`, `drafts:write`, `threads:read` and `threads:write`. It leaves out `mailboxes:write` and `mail:organize`: an assistant gets to change existing mail only if the user gives it that scope.
 
 **No scope allows sending.** Sending takes the user's login session (§5), so no API token can send, whoever holds it. A `mail:send` scope existed earlier; a stored token that still lists it keeps working without it.
 
@@ -215,6 +216,13 @@ Special folders such as Drafts and Sent are found through **IMAP SPECIAL-USE** (
 - The conversation is found as in §6.2 (the message's own folder is searched besides INBOX and Sent). `limit` 1 to 100 (default 30): the newest, always with the one asked about. A message without a usable Message-ID comes back alone. `{ mailboxId, subject, participants, total, messages }`, oldest first. Nothing is stored and no watcher starts.
 - Search, batch and conversation share a rate limit per user (`RATE_LIMIT_MAIL_MAX`, default 60 per window), for REST and MCP together.
 
+### 4.3 Organising
+`POST /messages/organize` with `{ action, messages: [{ mailboxId, folder, uid }], to? }`, 1 to 50 messages, scope `mail:organize` (not in the LLM preset). Actions: `mark_read`, `mark_unread`, `archive`, `move` (with `to`, a folder of the same mailbox) and `trash`. Same rate limit as above.
+- **Nothing is deleted for good.** `trash` moves to the `\Trash` folder. A server with neither `MOVE` nor `UIDPLUS` is refused (`422 move_not_supported`): emulating a move there would expunge every message flagged `\Deleted`.
+- `archive` moves to the `\Archive` folder; without one, `422 folder_not_found`. On Gmail it takes the message out of INBOX (also when it was named from All Mail); a message not in INBOX is left as it is.
+- Folders are found by SPECIAL-USE, never by name. On Gmail, moving a message out of All Mail adds the label; it stays in All Mail.
+- `{ items: [{ …, newFolder, newUid }], errors: [{ mailboxId, folder, uid, error }] }` (`not_found`, `folder_not_found`, `refused`). `newUid` is null when the server does not report it. With one mailbox its error is the answer; with several, it is reported per message. A mailbox that is not the caller's is `404` and nothing is changed anywhere.
+
 ---
 
 ## 5. Drafts
@@ -340,6 +348,7 @@ Later: a pluggable `Notifier` interface, a channel per user (webhook, email, ntf
 | `create_draft`, `update_draft`, `list_drafts`, `delete_draft` | `drafts:write` |
 | `request_send`, `cancel_send_request` | `drafts:write` |
 | `draft_reply`, `draft_forward` (§5.1) | `drafts:write` and `mail:read` |
+| `mark_messages`, `archive_messages`, `move_messages`, `trash_messages` (§4.3) | `mail:organize` |
 | `track_thread`, `untrack_thread` | `threads:write` |
 | `list_threads`, `get_thread` | `threads:read` |
 

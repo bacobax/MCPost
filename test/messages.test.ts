@@ -1,3 +1,4 @@
+import type { MailOrganizer } from '../src/services/mail-organizer.js';
 import net, { type AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -50,8 +51,16 @@ describe('messages', () => {
     },
   };
 
+  const organized: unknown[] = [];
+  const organizer: MailOrganizer = {
+    async apply(a, refs, action) {
+      organized.push({ address: a.address, refs, action });
+      return refs.map((r) => (r.uid === 404 ? ('not_found' as const) : { folder: 'Trash', uid: r.uid + 1 }));
+    },
+  };
+
   beforeAll(async () => {
-    app = await buildTestApp({}, { mailReader: reader, mailVerifier: async () => {} });
+    app = await buildTestApp({}, { mailReader: reader, mailOrganizer: organizer, mailVerifier: async () => {} });
     await app.ready();
     c = collections(app.mongo.db);
   });
@@ -223,6 +232,39 @@ describe('messages', () => {
     } finally {
       await closeTestApp(limited);
     }
+  });
+
+  it('organize: needs mail:organize, passes the action on and reports each message', async () => {
+    organized.length = 0;
+    const t = await user('org', ['mail:read', 'mailboxes:write', 'mail:organize']);
+    const id = await registered(t.headers, 'aruba', 'org@aruba.it', 'x');
+    const messages = [{ mailboxId: id, folder: 'INBOX', uid: 3 }, { mailboxId: id, folder: 'INBOX', uid: 404 }];
+    const res = await post(t.headers, '/messages/organize', { action: 'move', to: 'Old', messages });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      items: [{ mailboxId: id, folder: 'INBOX', uid: 3, newFolder: 'Trash', newUid: 4 }],
+      errors: [{ mailboxId: id, folder: 'INBOX', uid: 404, error: 'not_found' }],
+    });
+    expect(organized).toEqual([{ address: 'org@aruba.it', refs: [{ folder: 'INBOX', uid: 3 }, { folder: 'INBOX', uid: 404 }], action: { type: 'move', to: 'Old' } }]);
+    const reader = await user('orgread', ['mail:read', 'drafts:write']);
+    expect((await post(reader.headers, '/messages/organize', { action: 'trash', messages })).json()).toMatchObject({ scope: 'mail:organize' });
+    for (const bad of [{ action: 'delete', messages }, { action: 'move', messages }, { action: 'trash', to: 'x', messages }, { action: 'trash', messages: [] }]) {
+      expect((await post(t.headers, '/messages/organize', bad)).statusCode, JSON.stringify(bad).slice(0, 40)).toBe(400);
+    }
+  });
+
+  it('organize never touches a mailbox of another user, and does nothing if one of them is not theirs', async () => {
+    organized.length = 0;
+    const a = await user('own', ['mailboxes:write', 'mail:organize']);
+    const b = await user('intruder', ['mailboxes:write', 'mail:organize']);
+    const mine = await registered(a.headers, 'aruba', 'own@aruba.it', 'x');
+    const theirs = await registered(b.headers, 'aruba', 'intruder@aruba.it', 'x');
+    const res = await post(b.headers, '/messages/organize', {
+      action: 'trash',
+      messages: [{ mailboxId: theirs, folder: 'INBOX', uid: 1 }, { mailboxId: mine, folder: 'INBOX', uid: 1 }],
+    });
+    expect(res.statusCode).toBe(404);
+    expect(organized).toEqual([]);
   });
 
   it('GET /messages merges every mailbox newest first, and one failing mailbox only lands in errors', async () => {

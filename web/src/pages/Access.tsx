@@ -9,6 +9,7 @@ const SCOPES = [
   ['threads:read', 'Read tracked threads', 'threads:read'],
   ['threads:write', 'Track threads', 'threads:write'],
   ['mailboxes:write', 'Manage mailboxes', 'mailboxes:write'],
+  ['mail:organize', 'Organise mail', 'Mark read, archive, move, trash. Nothing is deleted for good'],
 ] as const;
 
 const active = (t: ApiToken) => !t.revokedAt && (!t.expiresAt || new Date(t.expiresAt) > new Date());

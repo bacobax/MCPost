@@ -33,7 +33,7 @@ tests {
     const body = res.getBody();
     expect(body.token).to.match(/^mcp_[A-Za-z0-9_-]{43}$/);
     expect(body.id).to.match(/^[a-f0-9]{24}$/);
-    expect(body.scopes).to.have.members(["mail:read", "drafts:write", "threads:read", "threads:write", "mailboxes:write"]);
+    expect(body.scopes).to.have.members(["mail:read", "drafts:write", "threads:read", "threads:write", "mailboxes:write", "mail:organize"]);
     expect(body.expiresAt).to.equal(null);
   });
 }

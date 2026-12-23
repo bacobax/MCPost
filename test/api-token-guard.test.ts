@@ -189,6 +189,7 @@ describe('requireApiToken', () => {
       ['POST', '/mailboxes/0123456789abcdef01234567/messages/42/reply', 'mail:read'],
       ['POST', '/mailboxes/0123456789abcdef01234567/messages/42/forward', 'drafts:write'],
       ['POST', '/mailboxes/0123456789abcdef01234567/messages/42/forward', 'mail:read'],
+      ['POST', '/messages/organize', 'mail:organize'],
       ['GET', '/threads', 'threads:read'],
       ['POST', '/threads', 'threads:write'],
       ['GET', '/threads/0123456789abcdef01234567', 'threads:read'],
