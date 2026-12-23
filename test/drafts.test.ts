@@ -730,6 +730,25 @@ describe('drafts', () => {
       expect(await c.draftFiles.countDocuments()).toBe(0);
     });
 
+    it('a file of exactly 10 MB fits, one byte more does not', async () => {
+      const t = await setup('f9');
+      const exact = 'x'.repeat(10 * 1024 * 1024);
+      expect((await t.upload((await t.draft()).id, 'a.bin', exact)).statusCode).toBe(201);
+      const over = await t.upload((await t.draft()).id, 'a.bin', `${exact}x`);
+      expect(over.statusCode).toBeGreaterThanOrEqual(400);
+      expect(await c.draftFiles.countDocuments()).toBe(1);
+    });
+
+    it('a draft whose file is gone is not sent without it, and stays a draft', async () => {
+      const t = await setup('f10');
+      const d = await t.draft();
+      await t.upload(d.id, 'a.txt', 'x');
+      await c.draftFiles.deleteMany({});
+      expect((await send(t.u, d.id, 1)).json().error).toBe('attachment_missing');
+      expect(sent).toHaveLength(0);
+      expect((await c.drafts.findOne({}))?.status).toBe('draft');
+    });
+
     it('names and types from mail can’t add header lines or name a path', () => {
       expect(safeName('a\r\nContent-Type: x/y')).toBe('aContent-Type: x_y');
       expect(safeName('\u202Efdp.exe')).toBe('fdp.exe');

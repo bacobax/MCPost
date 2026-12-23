@@ -337,8 +337,10 @@ export function buildMcpServer(ctx: ToolContext, version: string): McpServer {
     'drafts:write',
     `Attach a text file you write (notes, CSV, calendar entry…) to a draft. ${changedDraft}`,
     z.object({ draftId: objectIdString, filename, text: z.string().min(1).max(200_000) }).strict(),
-    async ({ draftId, filename: name, text }) =>
-      asked(await ctx.drafts.attach(userId, toObjectId(draftId), { filename: name, contentType: textType(name), data: Buffer.from(text, 'utf8') })),
+    async ({ draftId, filename: name, text }) => {
+      await ctx.limitMailRead();
+      return asked(await ctx.drafts.attach(userId, toObjectId(draftId), { filename: name, contentType: textType(name), data: Buffer.from(text, 'utf8') }));
+    },
   );
 
   tool(

@@ -239,6 +239,8 @@ function Editor(props: {
   const changeFiles = (change: (current: Draft) => Promise<Draft>, done: string) =>
     void action.run(async () => {
       const current = await save();
+      // Shown as saved even if the change fails, so a retry doesn't make a second draft.
+      props.onSaved(current);
       const next = await checked(change(current));
       show(next);
       props.onSaved(next);
@@ -352,17 +354,20 @@ function Editor(props: {
             <span className="pill">
               {a.filename} · {size(a.size)}
             </span>
-            <button type="button" onClick={() => void action.run(() => download(`/drafts/${saved.id}/attachments/${a.id}`, a.filename))}>
-              Download
-            </button>
+            {/* Once sent, only the record stays here: the file is in the mailbox with the message. */}
             {!sent && (
-              <button
-                type="button"
-                disabled={action.busy}
-                onClick={() => changeFiles((current) => mail<Draft>('DELETE', `/drafts/${current.id}/attachments/${a.id}?rev=${current.rev}`), 'File removed')}
-              >
-                Remove
-              </button>
+              <>
+                <button type="button" onClick={() => void action.run(() => download(`/drafts/${saved.id}/attachments/${a.id}`, a.filename))}>
+                  Download
+                </button>
+                <button
+                  type="button"
+                  disabled={action.busy}
+                  onClick={() => changeFiles((current) => mail<Draft>('DELETE', `/drafts/${current.id}/attachments/${a.id}?rev=${current.rev}`), 'File removed')}
+                >
+                  Remove
+                </button>
+              </>
             )}
           </div>
         ))}

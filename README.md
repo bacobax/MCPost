@@ -107,6 +107,8 @@ If `.env` points at a hosted database, the script reuses that address and its `C
 
 The `overrides` entry in [package.json](package.json) keeps `@fastify/static` on a CommonJS `content-disposition`: Vercel's loader can't `require()` the ES module one, and the server crashes on start. Check with `node --no-experimental-require-module dist/server.js` before removing it.
 
+Vercel limits request and response bodies to 4.5 MB by default: downloading a larger attachment fails there, and so does uploading a file over about 3 MB onto a draft.
+
 Rate limits are counted in memory, so each running copy counts on its own. [.vercelignore](.vercelignore) lists the only files uploaded.
 
 ## Database

@@ -265,7 +265,7 @@ export const draftRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   );
 
-  /** GET /drafts/:id/attachments/:attachmentId — download a file of a draft.  §5.2   200: the bytes, as a download. */
+  /** GET /drafts/:id/attachments/:attachmentId — download a file of a draft.  §5.2   200: the bytes, as a download. A sent draft keeps only the list: 404. */
   app.get(
     '/drafts/:id/attachments/:attachmentId',
     { ...write, schema: { params: attachmentParams } },

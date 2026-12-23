@@ -226,7 +226,7 @@ Special folders such as Drafts and Sent are found through **IMAP SPECIAL-USE** (
 ---
 
 ### 4.4 Attachments of an email
-`GET /mailboxes/:id/messages/:uid/attachments/:index?folder=`, scope `mail:read`, same rate limit. The bytes always come as a download (`Content-Disposition: attachment`, `nosniff`, a sandbox CSP): they are whatever a sender put there. Over 10 MB → `413 attachment_too_large`. In a message over 10 MB only the part asked for is fetched.
+`GET /mailboxes/:id/messages/:uid/attachments/:index?folder=`, scope `mail:read`, same rate limit. The bytes always come as a download (`Content-Disposition: attachment`, `nosniff`, a sandbox CSP): they are whatever a sender put there. Over 10 MB → `413 attachment_too_large`. In a message over 10 MB only the part asked for is fetched. A host may cap responses lower: on Vercel, downloads over about 4.5 MB fail (this and §5.2).
 
 ## 5. Drafts
 
@@ -286,7 +286,7 @@ Details (scope `drafts:write` for everything but sending):
 - At most 20 files and 10 MB per draft (`413 attachments_too_large`). Uploads and copies share the read rate limit. A host may cap a request body lower (Vercel: 4.5 MB, so about 3 MB of file per upload).
 - The bytes are copied when attached, so what the user approves is what is sent. Adding or removing a file raises `rev` and withdraws a send request, like any edit. The web app lists every file's name, type and size before sending, and lets the user download it.
 - A file name is one line without a path; names and types taken from mail are cleaned before use.
-- The bytes are kept apart from the draft (`draftFiles`) and go when the draft is sent or deleted, and with its mailbox or user. A copy in the provider's `\Drafts` includes them; `rendered` doesn't.
+- The bytes are kept apart from the draft (`draftFiles`) and go when the draft is sent or deleted, and with its mailbox or user. A sent draft still lists its files, but downloading one is `404`. A copy in the provider's `\Drafts` includes them; `rendered` doesn't.
 
 ---
 
