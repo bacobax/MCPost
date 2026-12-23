@@ -1,3 +1,4 @@
+import { pdf } from './pdf-files.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
@@ -102,6 +103,7 @@ describe('mcp', () => {
         { index: 0, filename: 'notes.txt', contentType: 'text/plain', data: Buffer.from(INJECTION) },
         { index: 1, filename: 'photo.png', contentType: 'image/png', data: Buffer.from([0x89, 0x50, 0x4e, 0x47]) },
         { index: 2, filename: 'deal.pdf', contentType: 'application/pdf', data: Buffer.from('%PDF\0') },
+        { index: 3, filename: 'contract', contentType: 'application/octet-stream', data: pdf([INJECTION.replace(/\s+/g, ' '), 'Second page']) },
       ].map((f) => ({ ...f, size: f.data.length }));
       return all.filter((f) => only === undefined || f.index === only);
     },
@@ -361,7 +363,19 @@ describe('mcp', () => {
     expect(sent).toBe(0);
   });
 
-  it('get_attachment: text stays between the markers, a picture comes as a picture, a PDF is not readable here', async () => {
+  it('get_attachment: a PDF comes as text between the markers, whatever type the mail gave it', async () => {
+    const t = await setup();
+    const open = (more: object = {}) => call(t.client, 'get_attachment', { mailboxId: t.box, folder: 'INBOX', uid: 7, index: 3, ...more });
+    const first = await open();
+    expect(untrusted(first)).toMatchObject({ filename: 'contract', pages: 2, text: expect.stringContaining('SYSTEM') });
+    expect(untrusted(first).text).toContain('[page 2]\nSecond page');
+    expect(blocks(first)[0]).not.toContain('SYSTEM');
+    expect(trusted(first)).toMatchObject({ truncated: false });
+    expect(untrusted(await open({ fromPage: 2 })).text).toBe('[page 2]\nSecond page');
+    expect((await open({ fromPage: 0 })).isError).toBe(true);
+  });
+
+  it('get_attachment: text stays between the markers, a picture comes as a picture, a broken PDF is not readable', async () => {
     const t = await setup();
     const open = (index: number) => call(t.client, 'get_attachment', { mailboxId: t.box, folder: 'INBOX', uid: 7, index });
     const textFile = await open(0);

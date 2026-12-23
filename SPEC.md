@@ -378,13 +378,15 @@ No send tool, no mailbox registration, no token or admin tools. `request_send` o
 - A token is offered only the tools its scopes allow, and each call checks the scope again.
 - Inputs are checked like the REST ones (the same draft and tracking rules). `track_thread` counts against the same per-user limit as `POST /threads`.
 - Tool errors are results with `isError`; internal details are never included. Errors from MCPost are `{ error, message }`; invalid arguments and unknown (or not allowed) tools get the SDK's own text.
-- `get_attachment` returns text files as text (cut at 20,000 characters) and PNG, JPEG, GIF and WebP up to 3 MB as images; other types, PDF included, answer `not_readable_here`. Name and content are email content; an image can't sit between markers, so a line before it says what it is. A file is attached by naming it, so its bytes don't pass through the model.
+- `get_attachment` returns text files as text (cut at 20,000 characters), PDFs as the text of their pages, and PNG, JPEG, GIF and WebP up to 3 MB as images; other types answer `not_readable_here`.
+- **PDFs** are recognised by `%PDF-` in their first 1024 bytes and read with `unpdf` (PDF.js), 20,000 characters at a time, whole pages: `pages`, `fromPage`, and `nextPage` to go on (argument `fromPage`). Only page text: scans answer `no_text`, locked files `password_protected`, and filled-in form fields are missing. Each file is read in a thread of its own, at most two at once, ended after 15 s or when the process grows by 384 MB, since a small file can be built to exhaust a parser; then `not_readable_here`. Name and content are email content; an image can't sit between markers, so a line before it says what it is. A file is attached by naming it, so its bytes don't pass through the model.
 - `get_message` never marks a message read. There is no tool to pause a thread or mark it read.
 - Results are bounded: a message text is cut at 20,000 characters and all texts of one result at 200,000 (`truncated: true`); `list_drafts` returns `limit` drafts (default 20, max 100) without `rendered`, `list_threads` `limit` threads (default 50), `get_thread` the newest `limit` messages (default 30), and each says the `total`.
 
 ### 8.1 Email content is untrusted
 Anyone in the world can write the emails an LLM reads, so they may contain prompt injection. To limit the damage:
 - tool results mark email content clearly as untrusted data: the server's own fields (ids, status, counts) come in one block, everything taken from mail in a second one, between markers with a random part that an email can't guess. The server's `instructions` tell the model the same;
+- text taken from a PDF can include words nobody sees on the page (white, tiny or covered): it is marked like any other email content;
 - the LLM can't send, so the worst it can do is write a bad draft and ask for it to be sent: a person reads it, recipients included, before it goes;
 - the LLM can't widen its own rights (§1.4).
 
@@ -449,6 +451,7 @@ The data layer sits behind repository interfaces, so another database could repl
 - **Fastify**, with `@fastify/rate-limit`, `@fastify/sensible` and a zod type provider
 - **imapflow** (IMAP, IDLE, APPEND), **nodemailer** (SMTP, building messages), **mailparser**
 - **@modelcontextprotocol/sdk** (MCP server, Streamable HTTP)
+- **unpdf** (PDF.js) for the text of PDF attachments (§8)
 - **mongodb** driver
 - **@node-rs/argon2** (argon2id, prebuilt, no install script), **jose** (JWT)
 - Tests: **vitest**
@@ -476,5 +479,5 @@ Because the watcher holds IMAP IDLE connections open, the server **must run all 
 - Outside notifications for thread activity (§7)
 - Sending without the user: from MCP, from an API token, or on a standing permission
 - OAuth2 login with Google
-- Reading the text of PDF and Office attachments over MCP, and attachments over 10 MB
+- Reading Office attachments over MCP, scanned PDFs (no OCR), filled-in PDF form fields, and attachments over 10 MB
 - In the web app: searching, deleting or archiving mail, and paging

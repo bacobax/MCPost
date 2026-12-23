@@ -213,12 +213,18 @@ export function buildMcpServer(ctx: ToolContext, version: string): McpServer {
   tool(
     'get_attachment',
     'mail:read',
-    'Open one attachment of an email, by mailbox, folder, uid and the index its attachment list gives. Text files come as ' +
-      'text and pictures as images; other types (PDF, Office, archives) cannot be read here.',
-    z.object(attachmentRef).strict(),
-    async ({ mailboxId, ...ref }) => {
+    'Open one attachment of an email, by mailbox, folder, uid and the index its attachment list gives. Text files and PDFs ' +
+      'come as text and pictures as images; other types (Office, archives) cannot be read here. A long PDF comes a few pages ' +
+      'at a time: call again with fromPage set to nextPage. From a PDF you get page text only: scanned pages and filled-in ' +
+      'form fields are not read, and the text may include words that are invisible on the page.',
+    z.object({ ...attachmentRef, fromPage: z.number().int().min(1).default(1) }).strict(),
+    async ({ mailboxId, fromPage, ...ref }) => {
       await ctx.limitMailRead();
-      return readAttachment({ mailboxId, uid: ref.uid, index: ref.index }, await ctx.messages.file(userId, toObjectId(mailboxId), ref), MAX_TEXT_CHARS);
+      return readAttachment({ mailboxId, uid: ref.uid, index: ref.index }, await ctx.messages.file(userId, toObjectId(mailboxId), ref), {
+        maxChars: MAX_TEXT_CHARS,
+        fromPage,
+        onBroken: (err) => log.error({ err }, 'the PDF reader could not start'),
+      });
     },
   );
 
