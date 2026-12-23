@@ -10,9 +10,11 @@ import {
   draftPatchFields,
   folderNeedsMailbox,
   folderNeedsMailboxMessage,
+  forwardFields,
   hasChange,
   MAX_BATCH_MESSAGES,
   messageRefs,
+  replyFields,
   searchCriteria,
   searchFields,
   tooManyRecipients,
@@ -88,15 +90,18 @@ export function buildMcpServer(ctx: ToolContext, version: string): McpServer {
   /** Every tool goes through here: scope, arguments, and errors that never carry internal details. */
   function tool<S extends z.ZodType>(
     name: string,
-    scope: Scope,
+    scope: Scope | [Scope, ...Scope[]],
     description: string,
     inputSchema: S,
     run: (args: z.output<S>) => Promise<ToolOutput>,
   ): void {
-    if (!ctx.scopes.includes(scope)) return;
+    const needed: Scope[] = Array.isArray(scope) ? scope : [scope];
+    const missing = () => needed.find((s) => !ctx.scopes.includes(s));
+    if (missing()) return;
     const handler = async (args: unknown): Promise<CallToolResult> => {
       try {
-        if (!ctx.scopes.includes(scope)) throw new AppError(403, 'insufficient_scope', `This token does not have the "${scope}" scope`);
+        const lacking = missing();
+        if (lacking) throw new AppError(403, 'insufficient_scope', `This token does not have the "${lacking}" scope`);
         const output = await run(args as z.output<S>);
         log.info({ userId: userId.toHexString(), tool: name }, 'mcp tool');
         return { content: renderResult(output) };
@@ -199,9 +204,38 @@ export function buildMcpServer(ctx: ToolContext, version: string): McpServer {
   tool(
     'create_draft',
     'drafts:write',
-    'Write a draft. It is NOT sent: request_send asks the user to send it. saveToProvider also puts it in the mailbox Drafts folder.',
+    'Write a new draft (to answer or forward an email use draft_reply or draft_forward). It is NOT sent: request_send asks ' +
+      'the user to send it. saveToProvider also puts it in the mailbox Drafts folder.',
     z.object({ mailboxId: objectIdString, ...draftFields }).strict().refine(withinRecipients, tooManyRecipients),
     async ({ mailboxId, ...input }) => ({ ...(await ctx.drafts.create(userId, toObjectId(mailboxId), input)) }),
+  );
+
+  const original = { mailboxId: objectIdString, folder, uid: z.number().int().min(1) };
+
+  tool(
+    'draft_reply',
+    ['drafts:write', 'mail:read'],
+    'Draft a reply to one email (by mailbox, folder and uid). Write only your answer in text: the recipients, subject and ' +
+      'quoted original are added. replyAll also copies the other recipients. It is NOT sent. Tell the user who it goes to, ' +
+      'and warn them if replyToDiffers is true.',
+    z.object({ ...original, text: replyFields.text, replyAll: replyFields.all, saveToProvider: replyFields.saveToProvider }).strict(),
+    async ({ mailboxId, replyAll, ...input }) => {
+      await ctx.limitMailRead();
+      const draft = await ctx.drafts.reply(userId, toObjectId(mailboxId), { ...input, all: replyAll });
+      return capTexts([brief(draft)])[0]!;
+    },
+  );
+
+  tool(
+    'draft_forward',
+    ['drafts:write', 'mail:read'],
+    'Draft a forward of one email (by mailbox, folder and uid) to new recipients, with text above it. The attached files are ' +
+      'NOT included: tell the user if attachmentsOmitted is not 0. It is NOT sent.',
+    z.object({ ...original, ...forwardFields }).strict().refine(withinRecipients, tooManyRecipients),
+    async ({ mailboxId, ...input }) => {
+      await ctx.limitMailRead();
+      return capTexts([brief(await ctx.drafts.forward(userId, toObjectId(mailboxId), input))])[0]!;
+    },
   );
 
   tool(

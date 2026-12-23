@@ -1,0 +1,40 @@
+meta {
+  name: Draft a reply
+  type: http
+  seq: 12
+}
+
+post {
+  url: {{baseUrl}}/mailboxes/{{mailboxId}}/messages/{{messageUid}}/reply
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "folder": "INBOX",
+    "text": "Thanks, noted.",
+    "all": false
+  }
+}
+
+script:pre-request {
+  // Needs a REAL mailbox and the uid of one of its messages. Writes a draft; sends nothing.
+  if (!/^[a-f0-9]{24}$/.test(bru.getVar("mailboxId") || "")) {
+    bru.runner.skipRequest();
+  }
+}
+
+tests {
+  test("returns a draft", function () {
+    expect(res.getStatus()).to.equal(201);
+    expect(res.getBody().status).to.equal("draft");
+    expect(res.getBody()).to.have.property("skippedAddresses");
+  });
+}
+
+docs {
+  POST /mailboxes/:id/messages/:uid/reply — SPEC §5.1
+
+  Scopes drafts:write and mail:read.
+}

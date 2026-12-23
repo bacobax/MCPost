@@ -111,6 +111,8 @@ export interface DraftDoc {
   rev?: number;
   /** When someone (usually an LLM) asked the user to send it. Any change of content clears it. */
   sendRequestedAt?: Date | null;
+  /** A reply whose address came from Reply-To and is not the sender's: the user is warned (SPEC §5.1). */
+  replyToDiffers?: boolean;
 }
 
 /** A tracked conversation (SPEC §6). */

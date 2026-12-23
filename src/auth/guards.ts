@@ -80,7 +80,7 @@ export async function requireSession(request: FastifyRequest, reply: FastifyRepl
  *  3. The value starts with `mcp_`, else 401: session JWTs and refresh tokens never work here.
  *  4. A token with this hash exists, is not revoked and not expired, else 401.
  *  5. Its user exists and is enabled, else 401 (disabling a user also revokes their tokens).
- *  6. The route's scope (`config.scope`) is among the token's scopes, else 403. A route with no
+ *  6. The route's scope (`config.scope`, and `config.alsoScope` if set) is among the token's scopes, else 403. A route with no
  *     scope and no `perToolScopes` is refused (403), so a forgotten scope fails closed.
  * Then it sets `request.user` and `request.token` and notes the use (`lastUsedAt`, at most once a minute).
  * Every query downstream filters by `request.user.id`; another user's resource → 404 (SPEC §1.5).
@@ -100,14 +100,18 @@ export async function requireApiToken(request: FastifyRequest, reply: FastifyRep
   const user = token ? await findActiveUser(db, token.userId) : null;
   if (!token || !user) throw unauthorized(reply, 'Missing or invalid API token');
 
-  const { scope, perToolScopes } = request.routeOptions.config;
+  const { scope, alsoScope, perToolScopes } = request.routeOptions.config;
   if (scope === undefined) {
     if (perToolScopes !== true) {
       request.log.error({ route: request.routeOptions.url }, 'route behind requireApiToken declares no scope');
       throw new AppError(403, 'forbidden', 'This route is not available to API tokens');
     }
-  } else if (!token.scopes.includes(scope)) {
-    throw new AppError(403, 'insufficient_scope', `This token does not have the "${scope}" scope`, { scope });
+  } else {
+    for (const needed of alsoScope ? [scope, alsoScope] : [scope]) {
+      if (!token.scopes.includes(needed)) {
+        throw new AppError(403, 'insufficient_scope', `This token does not have the "${needed}" scope`, { scope: needed });
+      }
+    }
   }
 
   await touchApiToken(db, token.id);

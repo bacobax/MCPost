@@ -14,10 +14,11 @@ const ADMIN_TOKEN = testConfig().adminToken;
 const HEX = '0123456789abcdef01234567';
 
 /** "/drafts/0123…" and "/threads/thr1" → the registered pattern "/drafts/:id". */
-const pattern = (url: string) => url.replaceAll(HEX, ':id').replace('/thr1', '/:id').replace(/\/messages\/42(?=$|\/conversation$)/, '/messages/:uid');
+const pattern = (url: string) => url.replaceAll(HEX, ':id').replace('/thr1', '/:id').replace(/\/messages\/42(?=$|\/(?:conversation|reply|forward)$)/, '/messages/:uid');
 
 /** The one scope each mail route needs. null = /mcp, which checks scopes per tool (§8). */
-const NEEDS: Record<string, Scope | null> = {
+/** A list = every one of them is needed. */
+const NEEDS: Record<string, Scope | Scope[] | null> = {
   'GET /mailboxes': 'mail:read',
   'POST /mailboxes': 'mailboxes:write',
   'DELETE /mailboxes/:id': 'mailboxes:write',
@@ -36,6 +37,8 @@ const NEEDS: Record<string, Scope | null> = {
   'DELETE /drafts/:id': 'drafts:write',
   'POST /drafts/:id/send-request': 'drafts:write',
   'DELETE /drafts/:id/send-request': 'drafts:write',
+  'POST /mailboxes/:id/messages/:uid/reply': ['drafts:write', 'mail:read'],
+  'POST /mailboxes/:id/messages/:uid/forward': ['drafts:write', 'mail:read'],
   'GET /threads': 'threads:read',
   'POST /threads': 'threads:write',
   'GET /threads/:id': 'threads:read',
@@ -164,13 +167,15 @@ describe('auth matrix', () => {
     const key = `${method} ${pattern(url)}`;
     expect(Object.keys(NEEDS), 'a new mail route needs a scope decision').toContain(key);
     const needed = NEEDS[key]!;
+    const all = needed === null ? [] : [needed].flat();
     for (const scope of SCOPES) {
       const res = await call(method, url, bearer(byScope[scope]));
-      if (needed === null || scope === needed) {
+      // One scope is enough only where one is needed.
+      if (needed === null || (all.length === 1 && scope === all[0])) {
         expect([401, 403], `${key} with only ${scope}`).not.toContain(res.statusCode);
       } else {
         expect(res.statusCode, `${key} with only ${scope}`).toBe(403);
-        expect(res.json()).toMatchObject({ error: 'insufficient_scope', scope: needed });
+        expect(res.json()).toMatchObject({ error: 'insufficient_scope', scope: all.find((s) => s !== scope) });
       }
     }
     const bare = await call(method, url, bearer(noScopes));

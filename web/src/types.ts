@@ -54,6 +54,8 @@ export interface Draft {
   rev: number;
   /** Set while an assistant is asking for the draft to be sent. */
   sendRequestedAt: string | null;
+  /** A reply going to a Reply-To address other than the sender's. */
+  replyToDiffers: boolean;
   rendered: string;
 }
 

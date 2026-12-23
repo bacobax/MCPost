@@ -46,7 +46,7 @@ describe('messages', () => {
     async get(a, opts): Promise<MessageFull | null> {
       calls.push({ op: 'get', address: a.address, password: a.password, opts });
       if (opts.uid === 404) return null;
-      return { ...sum(opts.uid, '2026-01-01T00:00:00.000Z', opts.markSeen, opts.folder), inReplyTo: null, references: [], text: 'hi', attachments: [] };
+      return { ...sum(opts.uid, '2026-01-01T00:00:00.000Z', opts.markSeen, opts.folder), replyTo: [], inReplyTo: null, references: [], text: 'hi', attachments: [] };
     },
   };
 

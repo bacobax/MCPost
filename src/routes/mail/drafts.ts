@@ -1,8 +1,18 @@
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { apiTokenContext } from '../../auth/context.js';
 import { idParams, objectIdString, toObjectId } from '../../lib/ids.js';
-import { draftFields, draftPatchFields, draftRev, hasChange, tooManyRecipients, withinRecipients } from '../../lib/mail-input.js';
+import {
+  draftFields,
+  draftPatchFields,
+  draftRev,
+  forwardFields,
+  hasChange,
+  replyFields,
+  tooManyRecipients,
+  withinRecipients,
+} from '../../lib/mail-input.js';
 
 /**
  * Drafts — SPEC §5. Auth: API token (guard in ./index.ts). The logic is in src/services/drafts.ts.
@@ -10,7 +20,7 @@ import { draftFields, draftPatchFields, draftRev, hasChange, tooManyRecipients, 
  * No API token can send. These routes write drafts and ask for one to be sent; sending itself is
  * POST /me/drafts/:id/send, with the user's login session (src/routes/me.ts).
  * Draft shape: { id, mailboxId, to, cc, bcc, subject, text, inReplyTo, references, savedToProvider,
- *                status: 'draft' | 'sent', updatedAt, rev, sendRequestedAt, rendered }
+ *                status: 'draft' | 'sent', updatedAt, rev, sendRequestedAt, replyToDiffers, rendered }
  *   `rev` goes up with every change; `sendRequestedAt` is set while the user is asked to send it.
  *   `rendered` = the draft as ready-to-copy text (headers + body).
  * What a draft may contain is in src/lib/mail-input.ts, shared with the MCP tools.
@@ -31,8 +41,14 @@ const draftView = z.object({
   updatedAt: z.string(),
   rev: z.number(),
   sendRequestedAt: z.string().nullable(),
+  replyToDiffers: z.boolean(),
   rendered: z.string(),
 });
+
+const originalParams = idParams.extend({ uid: z.coerce.number().int().min(1) });
+const folder = z.string().trim().min(1).max(200).default('INBOX');
+const replyBody = z.object({ folder, ...replyFields }).strict();
+const forwardBody = z.object({ folder, ...forwardFields }).strict().refine(withinRecipients, tooManyRecipients);
 
 const createBody = z.object(draftFields).strict().refine(withinRecipients, tooManyRecipients);
 
@@ -45,6 +61,46 @@ const patchBody = z
 export const draftRoutes: FastifyPluginAsyncZod = async (app) => {
   const write = { config: { scope: 'drafts:write' as const } };
   const svc = () => app.draftService;
+  // Replying reads the original and quotes it, so it takes mail:read too, and counts as a read.
+  const answer = {
+    config: { scope: 'drafts:write' as const, alsoScope: 'mail:read' as const },
+    preHandler: (request: FastifyRequest, reply: FastifyReply) => app.limitMailRead(request, reply),
+  };
+
+  /**
+   * POST /mailboxes/:id/messages/:uid/reply — draft a reply.  §5.1
+   * Scopes: drafts:write and mail:read. Sends nothing.
+   * Body: { folder? (default INBOX), text, all? (reply to everyone), saveToProvider? }
+   * The server fills in the recipients (Reply-To, else From), "Re: " subject, the quoted original,
+   * In-Reply-To and References.
+   * 201: Draft & { skippedAddresses[] }   Unknown message → 404; nobody to reply to → 422 no_reply_address.
+   */
+  app.post(
+    '/mailboxes/:id/messages/:uid/reply',
+    { ...answer, schema: { params: originalParams, body: replyBody, response: { 201: draftView.extend({ skippedAddresses: z.array(z.string()) }) } } },
+    async (request, reply) => {
+      const { id, uid } = request.params;
+      const draft = await svc().reply(apiTokenContext(request).user.id, toObjectId(id), { uid, ...request.body });
+      return reply.code(201).send(draft);
+    },
+  );
+
+  /**
+   * POST /mailboxes/:id/messages/:uid/forward — draft a forward.  §5.1
+   * Scopes: drafts:write and mail:read. Sends nothing.
+   * Body: { folder? (default INBOX), to[], cc?[], bcc?[], text?, saveToProvider? }
+   * "Fwd: " subject and the original below the text. Its attachments are NOT copied.
+   * 201: Draft & { attachmentsOmitted }
+   */
+  app.post(
+    '/mailboxes/:id/messages/:uid/forward',
+    { ...answer, schema: { params: originalParams, body: forwardBody, response: { 201: draftView.extend({ attachmentsOmitted: z.number() }) } } },
+    async (request, reply) => {
+      const { id, uid } = request.params;
+      const draft = await svc().forward(apiTokenContext(request).user.id, toObjectId(id), { uid, ...request.body });
+      return reply.code(201).send(draft);
+    },
+  );
 
   /**
    * POST /mailboxes/:id/drafts — write a draft from this mailbox.  §5

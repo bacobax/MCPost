@@ -52,6 +52,8 @@ declare module 'fastify' {
   interface FastifyContextConfig {
     /** API token scope this route requires (SPEC §1.4). Checked by requireApiToken. */
     scope?: Scope;
+    /** A second scope the route needs too: replying writes a draft that quotes mail. */
+    alsoScope?: Scope;
     /**
      * true = this route has no single scope because it checks scopes per tool (/mcp, SPEC §8).
      * A route behind requireApiToken with neither `scope` nor this is refused, so a forgotten

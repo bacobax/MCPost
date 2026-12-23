@@ -33,6 +33,7 @@ const head = z.object({
 });
 const summary = head.extend({ preview: z.string() });
 const full = head.extend({
+  replyTo: z.array(z.string()),
   inReplyTo: z.string().nullable(),
   references: z.array(z.string()),
   text: z.string(),
@@ -165,7 +166,7 @@ export const messageRoutes: FastifyPluginAsyncZod = async (app) => {
   /**
    * GET /mailboxes/:id/messages/:uid — one message in full.  §4
    * Query: folder (default INBOX), markSeen=true|false (default false)
-   * 200: Message = summary + { inReplyTo, references[], text, attachments[] }. Unknown uid → 404.
+   * 200: Message = summary + { replyTo[], inReplyTo, references[], text, attachments[] }. Unknown uid → 404.
    */
   app.get(
     '/mailboxes/:id/messages/:uid',

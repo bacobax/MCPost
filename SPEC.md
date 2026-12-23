@@ -254,6 +254,14 @@ Details (scope `drafts:write` for everything but sending):
 - `POST /me/drafts/:id/send` is rate-limited per user (same limit as `/auth/*`).
 - Another user's draft or mailbox is `404`, and no provider is contacted.
 
+### 5.1 Reply and forward
+`POST /mailboxes/:id/messages/:uid/reply` with `{ folder?, text, all?, saveToProvider? }` and `…/forward` with `{ folder?, to, cc?, bcc?, text?, saveToProvider? }` write a draft from one message. They need `drafts:write` **and** `mail:read` (the draft quotes the message), count against the read limit (§4), and send nothing.
+- **Reply:** to the Reply-To, else From; `all` adds the other To and Cc in Cc. The mailbox's own address is left out. A reply to one's own sent message goes to its recipients. Addresses that are not plain `user@host` are left out and returned in `skippedAddresses`; with nobody left, `422 no_reply_address`; more than 50, `400`.
+- When Reply-To gives an address that is not the sender's, the draft has `replyToDiffers: true` and the app warns before sending: anyone can set that header.
+- Subject gets `Re: ` or `Fwd: ` once; the original is quoted below the text (`>` lines, or a forwarded header block), cut to the 200,000-character limit. In-Reply-To and References come from the original itself.
+- **Forward:** its attached files are not copied; `attachmentsOmitted` says how many there were.
+- Subject and addresses taken from the email are checked like typed ones; header text is kept to one line.
+
 ---
 
 ## 6. Thread tracking
@@ -331,6 +339,7 @@ Later: a pluggable `Notifier` interface, a channel per user (webhook, email, ntf
 | `search_messages`, `get_messages`, `get_conversation`, `list_folders` | `mail:read` |
 | `create_draft`, `update_draft`, `list_drafts`, `delete_draft` | `drafts:write` |
 | `request_send`, `cancel_send_request` | `drafts:write` |
+| `draft_reply`, `draft_forward` (§5.1) | `drafts:write` and `mail:read` |
 | `track_thread`, `untrack_thread` | `threads:write` |
 | `list_threads`, `get_thread` | `threads:read` |
 

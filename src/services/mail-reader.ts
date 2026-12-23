@@ -41,6 +41,8 @@ export interface Attachment {
 }
 
 export interface MessageFull extends MessageHead {
+  /** Where the sender asks replies to go; empty = to the sender. */
+  replyTo: string[];
   inReplyTo: string | null;
   references: string[];
   /** Plain text. HTML-only mail is converted. Untrusted input (SPEC §8.1). */
@@ -149,6 +151,7 @@ export async function parseMessage(source: Buffer, base: Pick<MessageHead, 'fold
     cc: fmtParsed(p.cc),
     subject: p.subject ?? '',
     date: p.date ? p.date.toISOString() : null,
+    replyTo: fmtParsed(p.replyTo),
     inReplyTo: p.inReplyTo ?? null,
     references: refs,
     // mailparser converts HTML-only mail to text.

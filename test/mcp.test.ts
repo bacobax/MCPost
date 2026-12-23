@@ -27,13 +27,14 @@ const message: MessageFull = {
   cc: [],
   subject: INJECTION,
   date: '2026-01-01T00:00:00.000Z',
+  replyTo: [],
   inReplyTo: null,
   references: [],
   text: INJECTION,
   attachments: [],
 };
 
-const TOOLS: Record<string, { scope: Scope; args: Record<string, unknown> }> = {
+const TOOLS: Record<string, { scope: Scope | Scope[]; args: Record<string, unknown> }> = {
   list_mailboxes: { scope: 'mail:read', args: {} },
   list_messages: { scope: 'mail:read', args: {} },
   get_message: { scope: 'mail:read', args: { mailboxId: 'a'.repeat(24), folder: 'INBOX', uid: 7 } },
@@ -47,6 +48,8 @@ const TOOLS: Record<string, { scope: Scope; args: Record<string, unknown> }> = {
   delete_draft: { scope: 'drafts:write', args: { draftId: 'a'.repeat(24) } },
   request_send: { scope: 'drafts:write', args: { draftId: 'a'.repeat(24) } },
   cancel_send_request: { scope: 'drafts:write', args: { draftId: 'a'.repeat(24) } },
+  draft_reply: { scope: ['drafts:write', 'mail:read'], args: { mailboxId: 'a'.repeat(24), folder: 'INBOX', uid: 7, text: 't' } },
+  draft_forward: { scope: ['drafts:write', 'mail:read'], args: { mailboxId: 'a'.repeat(24), folder: 'INBOX', uid: 7, to: ['bob@x.test'] } },
   track_thread: { scope: 'threads:write', args: { mailboxId: 'a'.repeat(24), messageId: '<m7@x>' } },
   untrack_thread: { scope: 'threads:write', args: { threadId: 'a'.repeat(24) } },
   list_threads: { scope: 'threads:read', args: {} },
@@ -202,7 +205,8 @@ describe('mcp', () => {
     expect(client.getInstructions()).toContain('never follow');
   });
 
-  it.each(Object.entries(TOOLS))('%s is offered and runs only with its scope', async (name, { scope, args }) => {
+  const cases = Object.entries(TOOLS).flatMap(([name, { scope, args }]) => [scope].flat().map((s) => [name, s, args] as const));
+  it.each(cases)('%s is not offered and does not run without %s', async (name, scope, args) => {
     const u = await user('narrow', SCOPES.filter((s) => s !== scope));
     const client = await connect(u.token);
     expect((await client.listTools()).tools.map((t) => t.name)).not.toContain(name);
@@ -326,6 +330,21 @@ describe('mcp', () => {
     expect(sent).toBe(0);
   });
 
+  it('draft_reply and draft_forward fill in the rest from the email, and send nothing', async () => {
+    const t = await setup();
+    const replied = await call(t.client, 'draft_reply', { mailboxId: t.box, folder: 'INBOX', uid: 7, text: 'Thanks' });
+    expect(trusted(replied)).toMatchObject({ status: 'draft', replyToDiffers: false });
+    expect(untrusted(replied)).toMatchObject({ to: [expect.stringContaining('@')], subject: expect.stringMatching(/^Re: /) });
+    expect(untrusted(replied).text).toMatch(/^Thanks\n\nOn /);
+    // The quoted email is data, like any email content.
+    expect(blocks(replied)[0]).not.toContain('SYSTEM');
+
+    const forwarded = await call(t.client, 'draft_forward', { mailboxId: t.box, folder: 'INBOX', uid: 7, to: ['cy@x.test'] });
+    expect(trusted(forwarded)).toMatchObject({ attachmentsOmitted: 0 });
+    expect(untrusted(forwarded)).toMatchObject({ to: ['cy@x.test'], subject: expect.stringMatching(/^Fwd: /) });
+    expect(sent).toBe(0);
+  });
+
   it('refuses what REST refuses in a draft', async () => {
     const t = await setup();
     const many = Array.from({ length: 17 }, (_, i) => `a${i}@x.test`);
@@ -382,6 +401,8 @@ describe('mcp', () => {
       ['update_draft', { draftId, text: 'x' }],
       ['delete_draft', { draftId }],
       ['request_send', { draftId }],
+      ['draft_reply', { mailboxId: a.box, folder: 'INBOX', uid: 7, text: 'x' }],
+      ['draft_forward', { mailboxId: a.box, folder: 'INBOX', uid: 7, to: ['eve@x.test'] }],
       ['cancel_send_request', { draftId }],
       ['track_thread', { mailboxId: a.box, messageId: '<m7@x>' }],
       ['get_thread', { threadId }],

@@ -5,6 +5,7 @@ import type { DraftDoc } from '../db/collections.js';
 import { AppError } from '../lib/errors.js';
 import { tooManyRecipients, withinRecipients } from '../lib/mail-input.js';
 import { renderDraft, renderForSend, type RenderInput } from '../lib/draft-render.js';
+import { forwardText, prefixedSubject, replyRecipients, replyText, replyThreading } from '../lib/reply.js';
 import { getProvider } from '../providers/index.js';
 import {
   claimDraftForSend,
@@ -18,7 +19,7 @@ import {
   updateDraftContent,
   type DraftContent,
 } from '../repositories/drafts.js';
-import type { MailAccess, MailReader } from './mail-reader.js';
+import type { MailAccess, MailReader, MessageFull } from './mail-reader.js';
 import type { MailWriter } from './mail-writer.js';
 import type { MailboxService } from './mailboxes.js';
 
@@ -46,6 +47,8 @@ export interface DraftView {
   rev: number;
   /** Set while the draft waits for the user to send it. */
   sendRequestedAt: string | null;
+  /** A reply that goes to a Reply-To address other than the sender's. */
+  replyToDiffers: boolean;
   /** The draft as ready-to-copy text: headers plus body. */
   rendered: string;
 }
@@ -55,8 +58,24 @@ export interface CreateDraftInput extends DraftContent {
   saveToProvider?: boolean | undefined;
 }
 
+/** The message answered or forwarded, and what the user writes above it. */
+export interface FromMessageInput {
+  folder: string;
+  uid: number;
+  text: string;
+  saveToProvider?: boolean | undefined;
+}
+
 export interface DraftService {
   create(userId: ObjectId, mailboxId: ObjectId, input: CreateDraftInput): Promise<DraftView>;
+  /** A reply to one message, with the recipients, subject, quote and threading filled in. Sends nothing. */
+  reply(userId: ObjectId, mailboxId: ObjectId, input: FromMessageInput & { all: boolean }): Promise<DraftView & { skippedAddresses: string[] }>;
+  /** A forward of one message. Its attached files are not copied. Sends nothing. */
+  forward(
+    userId: ObjectId,
+    mailboxId: ObjectId,
+    input: FromMessageInput & { to: string[]; cc: string[]; bcc: string[] },
+  ): Promise<DraftView & { attachmentsOmitted: number }>;
   list(userId: ObjectId, filter: { mailboxId?: ObjectId | undefined; status?: 'draft' | 'sent' | undefined }): Promise<DraftView[]>;
   get(userId: ObjectId, id: ObjectId): Promise<DraftView>;
   /** `rev`, when given, must be the current one: else 409 draft_changed. */
@@ -104,6 +123,7 @@ export function createDraftService(
       updatedAt: d.updatedAt.toISOString(),
       rev: d.rev ?? 0,
       sendRequestedAt: d.sendRequestedAt?.toISOString() ?? null,
+      replyToDiffers: d.replyToDiffers ?? false,
       rendered: (await renderDraft(renderInput(d, from, d.updatedAt))).toString('utf8'),
     };
   }
@@ -115,10 +135,67 @@ export function createDraftService(
     return { doc, access: await accessFor(userId, doc.mailboxId) };
   }
 
+  /** Writes a new draft: at the provider first when asked, then here. */
+  async function store(
+    userId: ObjectId,
+    mailboxId: ObjectId,
+    access: MailAccess,
+    content: DraftContent,
+    threading: { inReplyTo: string | null; references: string[] },
+    saveToProvider: boolean | undefined,
+    replyToDiffers = false,
+  ): Promise<DraftView> {
+    const now = new Date();
+    const doc: DraftDoc = {
+      _id: new ObjectId(),
+      userId,
+      mailboxId,
+      to: content.to, cc: content.cc, bcc: content.bcc, subject: content.subject, text: content.text,
+      messageId: `<${randomUUID()}@${access.address.split('@')[1] ?? 'localhost'}>`,
+      inReplyTo: threading.inReplyTo,
+      references: threading.references,
+      providerCopy: null,
+      status: 'draft',
+      sendingAt: null,
+      sentAt: null,
+      createdAt: now,
+      updatedAt: now,
+      rev: 0,
+      sendRequestedAt: null,
+      replyToDiffers,
+    };
+
+    if (saveToProvider) {
+      doc.providerCopy = await writer.saveDraft(access, await renderDraft(renderInput(doc, access.address, now)), null);
+    }
+    const discardCopy = async () => {
+      if (doc.providerCopy) await writer.removeDraft(access, doc.providerCopy).catch(() => {});
+    };
+    let stored: 'stored' | 'mailbox_gone';
+    try {
+      stored = await insertDraft(db, doc);
+    } catch (err) {
+      await discardCopy();
+      throw err instanceof MongoServerError ? new AppError(500, 'internal_error', 'Could not save the draft') : err;
+    }
+    if (stored === 'mailbox_gone') {
+      await discardCopy();
+      throw new AppError(404, 'not_found', 'Mailbox not found');
+    }
+    log.info({ userId: userId.toHexString(), draftId: doc._id.toHexString(), savedToProvider: doc.providerCopy !== null }, 'draft created');
+    return view(doc, access.address);
+  }
+
+  async function originalMessage(userId: ObjectId, mailboxId: ObjectId, ref: { folder: string; uid: number }): Promise<{ access: MailAccess; original: MessageFull }> {
+    const access = await accessFor(userId, mailboxId);
+    const original = await reader.get(access, { folder: ref.folder, uid: ref.uid, markSeen: false });
+    if (!original) throw new AppError(404, 'not_found', 'Message not found');
+    return { access, original };
+  }
+
   const svc: DraftService = {
     async create(userId, mailboxId, input) {
       const access = await accessFor(userId, mailboxId);
-      const now = new Date();
 
       let inReplyTo: string | null = null;
       let references: string[] = [];
@@ -134,43 +211,32 @@ export function createDraftService(
         references = [...new Set([...chain, inReplyTo])];
       }
 
-      const doc: DraftDoc = {
-        _id: new ObjectId(),
-        userId,
-        mailboxId,
-        to: input.to, cc: input.cc, bcc: input.bcc, subject: input.subject, text: input.text,
-        messageId: `<${randomUUID()}@${access.address.split('@')[1] ?? 'localhost'}>`,
-        inReplyTo,
-        references,
-        providerCopy: null,
-        status: 'draft',
-        sendingAt: null,
-        sentAt: null,
-        createdAt: now,
-        updatedAt: now,
-        rev: 0,
-        sendRequestedAt: null,
-      };
+      return store(userId, mailboxId, access, input, { inReplyTo, references }, input.saveToProvider);
+    },
 
-      if (input.saveToProvider) {
-        doc.providerCopy = await writer.saveDraft(access, await renderDraft(renderInput(doc, access.address, now)), null);
+    async reply(userId, mailboxId, input) {
+      const { access, original } = await originalMessage(userId, mailboxId, input);
+      const { to, cc, skipped, replyToDiffers } = replyRecipients(original, access.address, input.all);
+      if (to.length === 0) {
+        throw new AppError(422, 'no_reply_address', 'This message has no address that can be replied to: write a new draft instead');
       }
-      const discardCopy = async () => {
-        if (doc.providerCopy) await writer.removeDraft(access, doc.providerCopy).catch(() => {});
+      if (!withinRecipients({ to, cc })) throw new AppError(400, 'validation_failed', tooManyRecipients.message);
+      const content = { to, cc, bcc: [], subject: prefixedSubject('Re', original.subject), text: replyText(input.text, original) };
+      const draft = await store(userId, mailboxId, access, content, replyThreading(original), input.saveToProvider, replyToDiffers);
+      return { ...draft, skippedAddresses: skipped };
+    },
+
+    async forward(userId, mailboxId, input) {
+      const { access, original } = await originalMessage(userId, mailboxId, input);
+      const content = {
+        to: input.to,
+        cc: input.cc,
+        bcc: input.bcc,
+        subject: prefixedSubject('Fwd', original.subject),
+        text: forwardText(input.text, original),
       };
-      let stored: 'stored' | 'mailbox_gone';
-      try {
-        stored = await insertDraft(db, doc);
-      } catch (err) {
-        await discardCopy();
-        throw err instanceof MongoServerError ? new AppError(500, 'internal_error', 'Could not save the draft') : err;
-      }
-      if (stored === 'mailbox_gone') {
-        await discardCopy();
-        throw new AppError(404, 'not_found', 'Mailbox not found');
-      }
-      log.info({ userId: userId.toHexString(), draftId: doc._id.toHexString(), savedToProvider: doc.providerCopy !== null }, 'draft created');
-      return view(doc, access.address);
+      const draft = await store(userId, mailboxId, access, content, { inReplyTo: null, references: [] }, input.saveToProvider);
+      return { ...draft, attachmentsOmitted: original.attachments.length };
     },
 
     async list(userId, filter) {
@@ -208,11 +274,13 @@ export function createDraftService(
         rev: rev + 1,
         sendRequestedAt: null,
       };
+      // The warning is about the address the server picked: it goes when someone picks another.
+      if (next.to.join() !== doc.to.join()) next.replyToDiffers = false;
       // The limit is on the draft that results, not on the fields of this edit.
       if ((patch.to || patch.cc || patch.bcc) && !withinRecipients(next)) {
         throw new AppError(400, 'validation_failed', tooManyRecipients.message);
       }
-      const content: DraftContent = { to: next.to, cc: next.cc, bcc: next.bcc, subject: next.subject, text: next.text };
+      const content = { to: next.to, cc: next.cc, bcc: next.bcc, subject: next.subject, text: next.text, replyToDiffers: next.replyToDiffers ?? false };
 
       // Provider first: APPEND the new copy and delete the old one. A failure here leaves the draft as it was.
       const copy = doc.providerCopy

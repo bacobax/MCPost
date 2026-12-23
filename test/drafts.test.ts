@@ -3,7 +3,8 @@ import type { FastifyInstance } from 'fastify';
 import { ObjectId } from 'mongodb';
 import { collections, type ProviderCopy } from '../src/db/collections.js';
 import { AppError } from '../src/lib/errors.js';
-import type { MailReader } from '../src/services/mail-reader.js';
+import type { MailReader, MessageFull } from '../src/services/mail-reader.js';
+import { prefixedSubject, replyRecipients, replyText, replyThreading } from '../src/lib/reply.js';
 import type { MailWriter } from '../src/services/mail-writer.js';
 import { bearer, buildTestApp, closeTestApp, loginUser, seedApiToken } from './helpers.js';
 
@@ -22,6 +23,14 @@ describe('drafts', () => {
   /** When set, send() reports it has started and then waits: no timers, so no flakiness under load. */
   let gate: { started: () => void; release: Promise<void> } | null = null;
   let chain: string[] | null = null;
+  /** What the reader finds when asked for a message. */
+  let original: MessageFull | null = null;
+  const email = (o: Partial<MessageFull> = {}): MessageFull => ({
+    folder: 'INBOX', uid: 7, seen: false, messageId: '<orig@x.test>',
+    from: ['Ann Rossi <ann@x.test>'], to: ['me@gmail.com', 'Bob <bob@x.test>'], cc: ['cy@x.test'],
+    replyTo: [], subject: 'Budget', date: '2026-01-02T10:00:00.000Z', inReplyTo: '<mid@x.test>',
+    references: ['<root@x.test>', '<mid@x.test>'], text: 'Can you confirm?\n> earlier', attachments: [], ...o,
+  });
   /** Runs once during the next provider call: what happens to the server while a draft is being created. */
   let during: (() => Promise<unknown>) | null = null;
   async function interrupt() {
@@ -41,7 +50,7 @@ describe('drafts', () => {
       return refs.map(() => 'not_found' as const);
     },
     async list() { return []; },
-    async get() { return null; },
+    async get() { return original; },
     async findByMessageId() { await interrupt(); return chain ? { references: chain } : null; },
   };
   const writer: MailWriter = {
@@ -74,7 +83,7 @@ describe('drafts', () => {
   afterAll(() => closeTestApp(app));
   beforeEach(async () => {
     nextUid = 100; log.length = 0; sent.length = 0; saved.length = 0;
-    failSave = false; failSend = null; sendDelay = 0; chain = null; gate = null; during = null;
+    failSave = false; failSend = null; sendDelay = 0; chain = null; gate = null; during = null; original = null;
     await Promise.all([c.users.deleteMany({}), c.apiTokens.deleteMany({}), c.mailboxes.deleteMany({}), c.drafts.deleteMany({})]);
   });
 
@@ -500,6 +509,93 @@ describe('drafts', () => {
       expect(list.json().items[0].scopes).toEqual(['drafts:write', 'mailboxes:write']);
       const seen = await app.inject({ method: 'GET', url: `/admin/users/${u.userId.toHexString()}`, headers: bearer(app.config.adminToken) });
       expect(seen.statusCode).toBe(200);
+    });
+  });
+
+  describe('reply and forward', () => {
+    async function setup(name: string) {
+      const u = await user(name, ['drafts:write', 'mailboxes:write', 'mail:read']);
+      const box = await mailbox(u.headers, 'gmail', 'me@gmail.com');
+      const reply = (payload: object) => call(u.headers, 'POST', `/mailboxes/${box.id}/messages/7/reply`, payload);
+      const forward = (payload: object) => call(u.headers, 'POST', `/mailboxes/${box.id}/messages/7/forward`, payload);
+      return { u, box, reply, forward };
+    }
+
+    it('a reply goes to the sender, quotes the message and threads on it', async () => {
+      const t = await setup('r1');
+      original = email();
+      const res = await t.reply({ text: 'Confirmed.' });
+      expect(res.statusCode).toBe(201);
+      const d = res.json();
+      expect(d).toMatchObject({
+        to: ['ann@x.test'], cc: [], bcc: [], subject: 'Re: Budget', status: 'draft', replyToDiffers: false, skippedAddresses: [],
+        inReplyTo: '<orig@x.test>', references: ['<root@x.test>', '<mid@x.test>', '<orig@x.test>'],
+      });
+      expect(d.text).toBe('Confirmed.\n\nOn Fri, 02 Jan 2026 10:00:00 GMT, Ann Rossi <ann@x.test> wrote:\n> Can you confirm?\n>> earlier');
+      expect(sent).toHaveLength(0);
+    });
+
+    it('reply all adds the other recipients, without the mailbox itself', async () => {
+      const t = await setup('r2');
+      original = email();
+      expect((await t.reply({ text: 'ok', all: true })).json()).toMatchObject({ to: ['ann@x.test'], cc: ['bob@x.test', 'cy@x.test'] });
+    });
+
+    it('a Reply-To that is not the sender is used, and flagged; choosing another address clears the flag', async () => {
+      const t = await setup('r3');
+      original = email({ replyTo: ['Ann Rossi <attacker@evil.test>'] });
+      const d = (await t.reply({ text: 'ok' })).json();
+      expect(d).toMatchObject({ to: ['attacker@evil.test'], replyToDiffers: true });
+      expect((await call(t.u.headers, 'PATCH', `/drafts/${d.id}`, { text: 'still' })).json().replyToDiffers).toBe(true);
+      expect((await call(t.u.headers, 'PATCH', `/drafts/${d.id}`, { to: ['ann@x.test'] })).json().replyToDiffers).toBe(false);
+    });
+
+    it('addresses that can’t be written to are reported; with none left it is 422', async () => {
+      const t = await setup('r4');
+      original = email({ from: ['ann@x.test'], to: ['me@gmail.com', 'undisclosed', 'x <a b@x.test>'], cc: [] });
+      expect((await t.reply({ text: 'ok', all: true })).json().skippedAddresses).toEqual(['undisclosed', 'x <a b@x.test>']);
+      original = email({ from: ['nobody'] });
+      const res = await t.reply({ text: 'ok' });
+      expect(res.statusCode).toBe(422);
+      expect(res.json().error).toBe('no_reply_address');
+    });
+
+    it('a forward takes its recipients from the caller and says attachments are left out', async () => {
+      const t = await setup('r5');
+      original = email({ attachments: [{ filename: 'a.pdf', contentType: 'application/pdf', size: 1 }] });
+      const res = await t.forward({ to: ['dee@x.test'], text: 'See below' });
+      expect(res.statusCode).toBe(201);
+      expect(res.json()).toMatchObject({ to: ['dee@x.test'], subject: 'Fwd: Budget', inReplyTo: null, references: [], attachmentsOmitted: 1 });
+      expect(res.json().text).toContain('See below\n\n---------- Forwarded message ----------\nFrom: Ann Rossi <ann@x.test>');
+      expect((await t.forward({ text: 'x' })).statusCode).toBe(400);
+    });
+
+    it('an unknown message or someone else’s mailbox is 404, and nothing is stored', async () => {
+      const t = await setup('r6');
+      expect((await t.reply({ text: 'x' })).statusCode).toBe(404);
+      const other = await user('r7', ['drafts:write', 'mail:read']);
+      original = email();
+      expect((await call(other.headers, 'POST', `/mailboxes/${t.box.id}/messages/7/reply`, { text: 'x' })).statusCode).toBe(404);
+      expect(await c.drafts.countDocuments()).toBe(0);
+    });
+
+    it('header text from the email can’t add lines, and long quotes are cut to the draft limit', () => {
+      const nasty = email({ subject: 'Hi\r\nBcc: eve@x.test', from: ['"A\nB" <ann@x.test>'], text: 'y'.repeat(300_000) });
+      expect(prefixedSubject('Re', nasty.subject)).toBe('Re: Hi Bcc: eve@x.test');
+      expect(prefixedSubject('Re', 'RE: x')).toBe('RE: x');
+      const text = replyText('typed', nasty);
+      expect(text.length).toBeLessThanOrEqual(200_000);
+      expect(text.startsWith('typed\n\nOn ')).toBe(true);
+      expect(text.split('\n')[2]).toContain('"A B" <ann@x.test> wrote:');
+      expect(replyText('z'.repeat(200_000), nasty)).toHaveLength(200_000);
+      expect(replyThreading(email({ messageId: 'no brackets', references: ['<a@x>', 'bad id'] }))).toEqual({ inReplyTo: null, references: ['<a@x>'] });
+    });
+
+    it('replying to one’s own sent mail writes to the people it went to', () => {
+      const own = email({ from: ['Me <ME@gmail.com>'], to: ['bob@x.test'], cc: ['cy@x.test'] });
+      expect(replyRecipients(own, 'me@gmail.com', true)).toMatchObject({ to: ['bob@x.test'], cc: ['cy@x.test'], replyToDiffers: false });
+      const self = email({ from: ['me@gmail.com'], to: ['me@gmail.com'], cc: [] });
+      expect(replyRecipients(self, 'me@gmail.com', false).to).toEqual(['me@gmail.com']);
     });
   });
 });

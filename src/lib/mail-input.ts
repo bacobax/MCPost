@@ -33,6 +33,20 @@ export const draftPatchFields = {
   subject: subject.optional(),
   text: text.optional(),
 };
+/** A reply or a forward: what the user writes; the rest comes from the original. */
+export const replyFields = {
+  text,
+  all: z.boolean().default(false),
+  saveToProvider: z.boolean().default(false),
+};
+export const forwardFields = {
+  to: addresses.min(1),
+  cc: addresses.default([]),
+  bcc: addresses.default([]),
+  text: text.default(''),
+  saveToProvider: z.boolean().default(false),
+};
+
 /** The revision of a draft, as its view gives it. */
 export const draftRev = z.number().int().min(0);
 

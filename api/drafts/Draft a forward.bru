@@ -1,0 +1,40 @@
+meta {
+  name: Draft a forward
+  type: http
+  seq: 13
+}
+
+post {
+  url: {{baseUrl}}/mailboxes/{{mailboxId}}/messages/{{messageUid}}/forward
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "folder": "INBOX",
+    "to": ["someone@example.com"],
+    "text": "For your information."
+  }
+}
+
+script:pre-request {
+  // Needs a REAL mailbox and the uid of one of its messages. Writes a draft; sends nothing.
+  if (!/^[a-f0-9]{24}$/.test(bru.getVar("mailboxId") || "")) {
+    bru.runner.skipRequest();
+  }
+}
+
+tests {
+  test("returns a draft", function () {
+    expect(res.getStatus()).to.equal(201);
+    expect(res.getBody().status).to.equal("draft");
+    expect(res.getBody()).to.have.property("attachmentsOmitted");
+  });
+}
+
+docs {
+  POST /mailboxes/:id/messages/:uid/forward — SPEC §5.1
+
+  Scopes drafts:write and mail:read.
+}

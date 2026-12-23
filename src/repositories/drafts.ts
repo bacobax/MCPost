@@ -49,6 +49,7 @@ export function listDrafts(
 }
 
 export type DraftContent = Pick<DraftDoc, 'to' | 'cc' | 'bcc' | 'subject' | 'text'>;
+type StoredContent = DraftContent & Pick<DraftDoc, 'replyToDiffers'>;
 
 /** Matches a draft at this revision; drafts stored before revisions existed count as 0. */
 const atRev = (rev: number) => (rev === 0 ? { $in: [0, null] as unknown as number[] } : rev);
@@ -61,7 +62,7 @@ export async function updateDraftContent(
   db: Db,
   userId: ObjectId,
   id: ObjectId,
-  content: DraftContent,
+  content: StoredContent,
   providerCopy: ProviderCopy | null,
   rev: number,
   now: Date,

@@ -290,6 +290,12 @@ function Editor(props: {
           </div>
         </div>
       )}
+      {saved?.replyToDiffers && !sent && (
+        <div className="notice warn" role="alert">
+          <strong>Check the address.</strong>
+          <span>This reply goes where the email asked for replies, which is not the address it came from.</span>
+        </div>
+      )}
       {behind && edited && (
         <div className="notice warn" role="alert">
           <strong>This draft changed since you opened it.</strong>
