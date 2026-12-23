@@ -16,7 +16,7 @@ import type { MailProvider } from '../providers/index.js';
 
 export interface MailVerifyInput {
   provider: MailProvider;
-  /** The full address, used as the user name for both IMAP and SMTP. */
+  /** The full address: the SMTP user name. The provider derives the IMAP one from it. */
   address: string;
   /** Already normalised by the provider adapter. */
   password: string;
@@ -52,7 +52,7 @@ async function verifyImap({ provider, address, password }: MailVerifyInput): Pro
     host: provider.imap.host,
     port: provider.imap.port,
     secure: provider.imap.secure,
-    auth: { user: address, pass: password },
+    auth: { user: provider.imapUser(address), pass: password },
     logger: false, // the default logger prints protocol traffic
     connectionTimeout: CONNECT_TIMEOUT_MS,
     greetingTimeout: CONNECT_TIMEOUT_MS,
@@ -79,6 +79,7 @@ async function verifySmtp({ provider, address, password }: MailVerifyInput): Pro
     host: provider.smtp.host,
     port: provider.smtp.port,
     secure: provider.smtp.secure,
+    requireTLS: provider.smtp.requireTLS === true,
     auth: { user: address, pass: password },
     connectionTimeout: CONNECT_TIMEOUT_MS,
     greetingTimeout: CONNECT_TIMEOUT_MS,

@@ -1,7 +1,7 @@
 /** Response shapes, as documented above each handler in src/routes/. */
 export interface Mailbox {
   id: string;
-  provider: 'gmail' | 'aruba';
+  provider: 'gmail' | 'aruba' | 'icloud';
   address: string;
   label: string | null;
   watching: boolean;

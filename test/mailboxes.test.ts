@@ -45,7 +45,7 @@ describe('mailboxes', () => {
   const register = (headers: Record<string, string>, payload: object) =>
     app.inject({ method: 'POST', url: '/mailboxes', headers, payload });
 
-  describe('POST /mailboxes — both providers can be set', () => {
+  describe('POST /mailboxes — every provider can be set', () => {
     it('Gmail: 201, tests the login at Gmail’s hosts, stores the password only encrypted', async () => {
       const alice = await user('alice');
       const res = await register(alice.headers, {
@@ -107,6 +107,22 @@ describe('mailboxes', () => {
       });
       const doc = await c.mailboxes.findOne({ _id: new ObjectId(res.json().id) });
       expect(decryptSecret(config.credentialsKey, doc!.credEnc, `mailbox:${alice.userId.toHexString()}:${res.json().id}`)).toBe(ARUBA_PASSWORD);
+    });
+
+    it('iCloud: 201, tests the login at Apple’s hosts, keeps the hyphens of the app-specific password', async () => {
+      const alice = await user('alice');
+      const res = await register(alice.headers, { provider: 'icloud', address: 'Alice@iCloud.com', appPassword: ' abcd-efgh-ijkl-mnop ' });
+      expect(res.statusCode).toBe(201);
+      expect(res.json()).toMatchObject({ provider: 'icloud', address: 'alice@icloud.com' });
+      expect(calls[0]).toMatchObject({
+        address: 'alice@icloud.com',
+        password: 'abcd-efgh-ijkl-mnop',
+        provider: {
+          id: 'icloud',
+          imap: { host: 'imap.mail.me.com', port: 993, secure: true },
+          smtp: { host: 'smtp.mail.me.com', port: 587, secure: false, requireTLS: true },
+        },
+      });
     });
 
     it('one user can hold a Gmail and an Aruba mailbox at the same time', async () => {

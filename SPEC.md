@@ -147,10 +147,11 @@ Each provider is an adapter that implements one interface:
 
 ```ts
 interface MailProvider {
-  id: 'gmail' | 'aruba' | 'tiscali';
+  id: 'gmail' | 'aruba' | 'icloud' | 'tiscali';
   imap: { host: string; port: number; secure: boolean };
-  smtp: { host: string; port: number; secure: boolean };
+  smtp: { host: string; port: number; secure: boolean; requireTLS?: boolean }; // requireTLS: STARTTLS or nothing
   auth: 'app-password';
+  imapUser(address: string): string; // SMTP always takes the full address
   threadIdFor?(msg: FetchedMessage): string | undefined; // e.g. Gmail X-GM-THRID
   // watchFolders(provider, specialFolders): the folders the watcher reads, the last one with IDLE (§6.4)
 }
@@ -160,17 +161,18 @@ interface MailProvider {
 |---|---|---|---|
 | Gmail | `imap.gmail.com:993` TLS | `smtp.gmail.com:465` TLS | App password (needs 2-step verification on the account). The `X-GM-THRID` extension gives native thread IDs. |
 | Aruba | `imaps.aruba.it:993` TLS | `smtps.aruba.it:465` TLS | Mailbox password |
+| iCloud | `imap.mail.me.com:993` TLS | `smtp.mail.me.com:587` STARTTLS (required) | App-specific password (needs two-factor authentication on the Apple Account). The IMAP user name of an `@icloud.com`, `@me.com` or `@mac.com` address is the part before the `@`. A copy of sent mail is appended to Sent. Custom domains are untested. |
 | Tiscali | *planned* | *planned* | Hosts still to be checked |
 
-Special folders such as Drafts and Sent are found through **IMAP SPECIAL-USE** (`\Drafts`, `\Sent`, `\All`), never by name, because names differ (`[Gmail]/Drafts`, `Bozze`, …).
+Special folders such as Drafts and Sent are found through **IMAP SPECIAL-USE** (`\Drafts`, `\Sent`, `\All`), because names differ (`[Gmail]/Drafts`, `Bozze`, …). The code never names a folder itself; where a server flags none, the IMAP library recognises the usual names (iCloud's `Sent Messages` and `Deleted Messages`).
 
 ---
 
 ## 3. Mailboxes
 
-- `POST /mailboxes` with `{ provider, address, appPassword, label? }` (scope `mailboxes:write`). `provider` is `gmail` or `aruba`; `tiscali` is planned and refused for now.
+- `POST /mailboxes` with `{ provider, address, appPassword, label? }` (scope `mailboxes:write`). `provider` is `gmail`, `aruba` or `icloud`; `tiscali` is planned and refused for now.
   - The server connects to the provider's own IMAP and SMTP hosts from §2. The request can't name a host.
-  - The address is trimmed and lowercased, and is the user name for both logins. Its domain isn't checked against the provider: Google Workspace and Aruba both host custom domains. Gmail app passwords may be typed with the spaces Google shows; Aruba passwords are used exactly as typed.
+  - The address is trimmed and lowercased, and is the user name for both logins (except iCloud's IMAP, §2). Its domain isn't checked against the provider: Google Workspace and Aruba both host custom domains. Gmail app passwords may be typed with the spaces Google shows, and stray spaces are dropped from iCloud's too (its hyphens stay); Aruba passwords are used exactly as typed.
   - The server **tests the IMAP and SMTP logins** before saving, with timeouts. A failed login stores nothing. Login refused → `422 mailbox_login_failed`; provider unreachable → `502 mail_server_unreachable`; both name the `protocol` (`imap` or `smtp`). The messages are fixed text: the provider's own wording is never passed on or logged.
   - A user can register an address once (any provider): a second try is `409 mailbox_exists`, checked before any login. The same address can belong to different users.
   - Rate-limited per user (same limit as `/auth/*`), because the endpoint makes the server try passwords at the provider.
@@ -222,7 +224,7 @@ Special folders such as Drafts and Sent are found through **IMAP SPECIAL-USE** (
 `POST /messages/organize` with `{ action, messages: [{ mailboxId, folder, uid }], to? }`, 1 to 50 messages, scope `mail:organize` (not in the LLM preset). Actions: `mark_read`, `mark_unread`, `archive`, `move` (with `to`, a folder of the same mailbox) and `trash`. Same rate limit as above.
 - **Nothing is deleted for good.** `trash` moves to the `\Trash` folder. A server with neither `MOVE` nor `UIDPLUS` is refused (`422 move_not_supported`): emulating a move there would expunge every message flagged `\Deleted`.
 - `archive` moves to the `\Archive` folder; without one, `422 folder_not_found`. On Gmail it takes the message out of INBOX (also when it was named from All Mail); a message not in INBOX is left as it is.
-- Folders are found by SPECIAL-USE, never by name. On Gmail, moving a message out of All Mail adds the label; it stays in All Mail.
+- Folders are found by SPECIAL-USE (§2). On Gmail, moving a message out of All Mail adds the label; it stays in All Mail.
 - `{ items: [{ …, newFolder, newUid }], errors: [{ mailboxId, folder, uid, error }] }` (`not_found`, `folder_not_found`, `refused`). `newUid` is null when the server does not report it. With one mailbox its error is the answer; with several, it is reported per message. A mailbox that is not the caller's is `404` and nothing is changed anywhere.
 
 ---
@@ -244,7 +246,7 @@ Special folders such as Drafts and Sent are found through **IMAP SPECIAL-USE** (
 ```
 
 - The draft is always stored in MCPost and **returned as ready-to-copy text**: headers plus body.
-- With `saveToProvider: true`, the server also runs **IMAP `APPEND`** to the mailbox's `\Drafts` folder with the `\Draft` flag. The draft then appears in Gmail or Aruba webmail, where a person can review and send it.
+- With `saveToProvider: true`, the server also runs **IMAP `APPEND`** to the mailbox's `\Drafts` folder with the `\Draft` flag. The draft then appears in the provider's webmail, where a person can review and send it.
 - A mailbox removed while a draft is being created is `404`: no draft is stored, and a copy already appended to `\Drafts` is removed (best effort).
 - With `replyTo`, the server sets `In-Reply-To` and `References`, so the draft joins the right conversation when it is sent.
 - `GET /drafts`, `GET /drafts/:id`, `PATCH /drafts/:id`, `DELETE /drafts/:id`. Changing a draft also replaces the copy in the provider's Drafts folder.
@@ -257,12 +259,12 @@ Details (scope `drafts:write` for everything but sending):
 - **Input is checked so no field can add a header line or a hidden recipient.** Addresses are plain `user@host` (no display names), at most 254 characters, at least one in `to`, at most 50 recipients in all; the subject is one line of at most 500 characters; the text at most 200,000. Anything else is `400`. `replyTo.messageId` must look like `<id@host>`.
 - From is always the mailbox's address. The draft gets its own Message-ID when it is created; the copy at the provider and the message that is sent carry the same one.
 - `replyTo`: In-Reply-To is that Message-ID. References is the original's own References plus that Message-ID when the message is found in INBOX, otherwise just that Message-ID.
-- The provider is written first, then the database, so a provider failure (`502`, or `422 folder_not_found` if there is no `\Drafts` folder) stores nothing. The folder is found by IMAP SPECIAL-USE, never by name.
+- The provider is written first, then the database, so a provider failure (`502`, or `422 folder_not_found` if there is no `\Drafts` folder) stores nothing. The folder is found by IMAP SPECIAL-USE (§2).
 - Every draft has a revision `rev`, which goes up with each change. `PATCH` may give the `rev` it was made from, and sending must: a draft that changed since is `409 draft_changed`, and nothing is written or sent. Two edits from one revision can't both win.
 - `sendRequestedAt` marks a draft that waits for the user. Asking changes nothing else; any change of content, sending, or withdrawing clears it.
 - `PATCH` replaces the provider copy: the new one is appended, then the old one is deleted, but only if the folder's UIDVALIDITY is still the stored one. A sent draft, or one being sent, is `409 draft_not_editable`.
 - `DELETE` also removes the provider copy; if the provider can't be reached the draft is still deleted here and a warning is logged. Removing a mailbox deletes its drafts here (not the provider's copies).
-- **Sending:** the draft is claimed with one atomic write (`draft` → `sending`, at the revision given), so two requests can't both send and nothing unread goes out; the loser gets `409 draft_not_sendable`. A claim older than five minutes counts as abandoned. The message goes over SMTP to to, cc and bcc (Bcc travels in the envelope only, never as a header). A provider that refuses the recipients is `422 send_rejected`, the login `422 mailbox_login_failed`, an unreachable server `502`; in all three the draft stays a draft. After sending the draft is marked sent, then the provider's draft copy is removed and, for providers that don't file it themselves (Aruba, not Gmail), a copy is appended to `\Sent`. Those clean-up steps are best effort and never turn a sent message into an error.
+- **Sending:** the draft is claimed with one atomic write (`draft` → `sending`, at the revision given), so two requests can't both send and nothing unread goes out; the loser gets `409 draft_not_sendable`. A claim older than five minutes counts as abandoned. The message goes over SMTP to to, cc and bcc (Bcc travels in the envelope only, never as a header). A provider that refuses the recipients is `422 send_rejected`, the login `422 mailbox_login_failed`, an unreachable server `502`; in all three the draft stays a draft. After sending the draft is marked sent, then the provider's draft copy is removed and, for providers that don't file it themselves (Aruba and iCloud, not Gmail), a copy is appended to `\Sent`. Those clean-up steps are best effort and never turn a sent message into an error.
 - A timeout can leave it unknown whether the provider took the message: check Sent before retrying.
 - `POST /me/drafts/:id/send` is rate-limited per user (same limit as `/auth/*`).
 - Another user's draft or mailbox is `404`, and no provider is contacted.

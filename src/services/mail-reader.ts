@@ -417,7 +417,7 @@ async function withConnection<T>(access: MailAccess, fn: (c: ImapFlow) => Promis
     host: access.provider.imap.host,
     port: access.provider.imap.port,
     secure: access.provider.imap.secure,
-    auth: { user: access.address, pass: access.password },
+    auth: { user: access.provider.imapUser(access.address), pass: access.password },
     logger: false,
     connectionTimeout: 10_000,
     greetingTimeout: 10_000,

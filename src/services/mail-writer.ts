@@ -35,7 +35,7 @@ export async function withImap<T>(access: MailAccess, fn: (c: ImapFlow) => Promi
     host: access.provider.imap.host,
     port: access.provider.imap.port,
     secure: access.provider.imap.secure,
-    auth: { user: access.address, pass: access.password },
+    auth: { user: access.provider.imapUser(access.address), pass: access.password },
     logger: false,
     connectionTimeout: 10_000,
     greetingTimeout: 10_000,
@@ -56,7 +56,7 @@ export async function withImap<T>(access: MailAccess, fn: (c: ImapFlow) => Promi
   }
 }
 
-/** Folders are found through SPECIAL-USE, never by name (SPEC §2). */
+/** By SPECIAL-USE, never a name of ours; where the server flags none, imapflow knows the usual names (SPEC §2). */
 export async function findSpecialFolder(client: ImapFlow, use: '\\Drafts' | '\\Sent' | '\\All'): Promise<string | null> {
   return (await client.list()).find((m) => m.specialUse === use)?.path ?? null;
 }
@@ -106,6 +106,7 @@ export const imapMailWriter: MailWriter = {
       host: access.provider.smtp.host,
       port: access.provider.smtp.port,
       secure: access.provider.smtp.secure,
+      requireTLS: access.provider.smtp.requireTLS === true,
       auth: { user: access.address, pass: access.password },
       connectionTimeout: 10_000,
       greetingTimeout: 10_000,
@@ -120,7 +121,8 @@ export const imapMailWriter: MailWriter = {
         throw new AppError(422, 'mailbox_login_failed', 'The provider refused the stored login: register the mailbox again', { protocol: 'smtp' });
       }
       // A rejected recipient or message is the provider's answer, not an outage.
-      if (e?.code === 'EENVELOPE' || (typeof e?.responseCode === 'number' && e.responseCode >= 500)) {
+      // ETLS is a failed STARTTLS: it carries a 5xx too, but nothing was offered for sending.
+      if (e?.code === 'EENVELOPE' || (e?.code !== 'ETLS' && typeof e?.responseCode === 'number' && e.responseCode >= 500)) {
         throw new AppError(422, 'send_rejected', 'The provider refused to send this message (check the recipients)', { protocol: 'smtp' });
       }
       const reason = typeof e?.code === 'string' && /^[A-Za-z_]{2,40}$/.test(e.code) ? e.code : undefined;

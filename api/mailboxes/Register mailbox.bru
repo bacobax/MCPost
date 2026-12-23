@@ -20,9 +20,9 @@ body:json {
 }
 
 script:pre-request {
-  // This request logs in to a REAL mail provider (Gmail or Aruba). It only runs when you supply
+  // This request logs in to a REAL mail provider (Gmail, Aruba or iCloud). It only runs when you supply
   // your own details, so a plain `npm run api:test` never contacts a provider.
-  // Set mailboxProvider ("gmail" or "aruba") and mailboxAddress in your own (git-ignored) Bruno
+  // Set mailboxProvider ("gmail", "aruba" or "icloud") and mailboxAddress in your own (git-ignored) Bruno
   // environment, and the secret appPassword; or from the command line:
   //   BRU_appPassword='…' BRU_mailboxAddress=you@gmail.com BRU_mailboxProvider=gmail npm run api:test
   const password = bru.getEnvVar("appPassword") || bru.getVar("appPassword");
@@ -55,6 +55,7 @@ docs {
   Scope mailboxes:write. Tests the IMAP and SMTP logins first, then stores the password encrypted.
   201 { id, provider, address, label, createdAt, watching }. Saves `mailboxId`.
   Gmail: an app password (2-step verification must be on). Aruba: the mailbox password.
+  iCloud: an app-specific password (two-factor authentication must be on).
   Wrong login → 422 mailbox_login_failed; provider unreachable → 502 mail_server_unreachable;
   address already registered → 409 mailbox_exists.
 }

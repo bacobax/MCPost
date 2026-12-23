@@ -3,7 +3,15 @@ import { mail } from '../api.js';
 import type { Mailbox } from '../types.js';
 import { Alert, Confirm, Field, Page, notify, useAction, useLoad } from '../ui.js';
 
-const PROVIDERS = { gmail: 'Gmail', aruba: 'Aruba' } as const;
+const PROVIDERS = {
+  gmail: { name: 'Gmail', password: 'App password', hint: 'Gmail needs 2-step verification to create one. Stored encrypted.' },
+  aruba: { name: 'Aruba', password: 'Mailbox password', hint: 'Stored encrypted.' },
+  icloud: {
+    name: 'iCloud',
+    password: 'App-specific password',
+    hint: 'Create one at account.apple.com (needs two-factor authentication). Use your @icloud.com, @me.com or @mac.com address. Stored encrypted.',
+  },
+} as const;
 
 export function Mailboxes() {
   const list = useLoad(async () => (await mail<{ items: Mailbox[] }>('GET', '/mailboxes')).items, 'mailboxes');
@@ -38,7 +46,7 @@ export function Mailboxes() {
               <div>
                 <strong>{m.address}</strong>
                 <span className="muted small">
-                  {PROVIDERS[m.provider]}
+                  {PROVIDERS[m.provider].name}
                   {m.label ? ` · ${m.label}` : ''}
                 </span>
               </div>
@@ -64,16 +72,19 @@ export function Mailboxes() {
           <h2>Add a mailbox</h2>
           <Field label="Provider">
             <select value={provider} onChange={(e) => setProvider(e.target.value as Mailbox['provider'])}>
-              <option value="gmail">Gmail</option>
-              <option value="aruba">Aruba</option>
+              {Object.entries(PROVIDERS).map(([id, p]) => (
+                <option key={id} value={id}>
+                  {p.name}
+                </option>
+              ))}
             </select>
           </Field>
           <Field label="Email address">
             <input type="email" value={address} onChange={(e) => setAddress(e.target.value)} required />
           </Field>
           <Field
-            label={provider === 'gmail' ? 'App password' : 'Mailbox password'}
-            hint={provider === 'gmail' ? 'Gmail needs 2-step verification to create one. Stored encrypted.' : 'Stored encrypted.'}
+            label={PROVIDERS[provider].password}
+            hint={PROVIDERS[provider].hint}
           >
             <input type="password" value={appPassword} onChange={(e) => setAppPassword(e.target.value)} autoComplete="off" required />
           </Field>

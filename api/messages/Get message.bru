@@ -16,7 +16,7 @@ params:query {
 }
 
 script:pre-request {
-  // Reads a REAL mailbox: only runs after Mailboxes / Register mailbox saved a real id (README, Trying Gmail and Aruba).
+  // Reads a REAL mailbox: only runs after Mailboxes / Register mailbox saved a real id (README, Trying a real mailbox).
   if (!/^[a-f0-9]{24}$/.test(bru.getVar("mailboxId") || "")) {
     bru.runner.skipRequest();
   }

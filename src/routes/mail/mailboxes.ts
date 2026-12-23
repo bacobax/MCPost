@@ -43,10 +43,12 @@ export const mailboxRoutes: FastifyPluginAsyncZod = async (app) => {
   /**
    * POST /mailboxes — register a mailbox.  §2, §3
    * Scope: mailboxes:write   (not in the LLM preset)
-   * Body: { provider: 'gmail' | 'aruba', address, appPassword, label? }
+   * Body: { provider: 'gmail' | 'aruba' | 'icloud', address, appPassword, label? }
    *   address: an email address, trimmed and lowercased. Any domain: Google Workspace and Aruba
-   *            hosting use their own. Used as the IMAP and SMTP user name.
+   *            hosting use their own. Used as the IMAP and SMTP user name, except that iCloud's IMAP
+   *            takes the part before the @ of an @icloud.com, @me.com or @mac.com address.
    *   appPassword: 1–256 chars. Gmail: an app password (spaces are ignored). Aruba: the mailbox password.
+   *            iCloud: an app-specific password (spaces are ignored, hyphens are part of it).
    *   label: optional, 1–64 chars.
    *   The server connects to the provider's own IMAP and SMTP hosts (SPEC §2); the request can't name one.
    * Tests the IMAP and SMTP logins BEFORE saving; appPassword is then encrypted with AES-256-GCM
