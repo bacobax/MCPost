@@ -5,6 +5,7 @@ import { requireSession } from '../auth/guards.js';
 import { LLM_PRESET, SCOPES, type Scope } from '../auth/scopes.js';
 import { AppError } from '../lib/errors.js';
 import { idParams, toObjectId } from '../lib/ids.js';
+import { draftRev } from '../lib/mail-input.js';
 import { rateLimitHook } from '../plugins/rate-limit.js';
 import { createApiToken, listApiTokens, revokeApiToken, rotateApiToken } from '../repositories/api-tokens.js';
 
@@ -12,7 +13,8 @@ import { createApiToken, listApiTokens, revokeApiToken, rotateApiToken } from '.
  * Account routes — prefix /me — SPEC §1.3, §1.4.
  *
  * Auth: session access token only (from /auth/login). The admin token gets 403 and API tokens
- * get 401, so an API token (and an LLM holding one) can never create, rotate or revoke API tokens.
+ * get 401, so an API token (and an LLM holding one) can never create, rotate or revoke API tokens,
+ * or send mail.
  * The guard also rejects tokens whose user is disabled or whose session was revoked.
  */
 
@@ -167,4 +169,37 @@ export const meRoutes: FastifyPluginAsyncZod = async (app) => {
     if (!found) throw new AppError(404, 'not_found', 'API token not found');
     return reply.code(204).send();
   });
+
+  /**
+   * POST /me/drafts/:id/send — send a draft over SMTP.  §5
+   * The only way to send: it needs the user's login, so it is the user's approval. Never an API
+   * token, never an MCP tool. Rate-limited per user.
+   * Body: { rev }   the revision the user read; a draft changed since → 409 draft_changed.
+   * After sending: append to \Sent unless the provider does it itself (Gmail does);
+   * remove the provider draft copy; status → 'sent'.
+   * 200: { id, status: 'sent', messageId }
+   * Another user's draft → 404. Already sent or being sent → 409 draft_not_sendable. The provider
+   * refusing the recipients → 422 send_rejected, refusing the login → 422 mailbox_login_failed,
+   * unreachable → 502. In all these nothing was sent and the draft stays a draft. (A timeout can
+   * leave it unknown whether the provider took the message: check Sent before retrying.)
+   */
+  app.post(
+    '/drafts/:id/send',
+    {
+      preHandler: rateLimitHook(
+        app,
+        'drafts-send',
+        app.config.rateLimit.authMax,
+        app.config.rateLimit.window,
+        (request) => request.user?.id.toHexString() ?? request.ip,
+      ),
+      schema: {
+        params: idParams,
+        body: z.object({ rev: draftRev }).strict(),
+        response: { 200: z.object({ id: z.string(), status: z.literal('sent'), messageId: z.string() }) },
+      },
+    },
+    async (request) =>
+      app.draftService.send(sessionContext(request).user.id, toObjectId(request.params.id), request.body.rev),
+  );
 };

@@ -50,6 +50,10 @@ export interface Draft {
   savedToProvider: boolean;
   status: 'draft' | 'sent';
   updatedAt: string;
+  /** Names this exact content: sending and editing give it back. */
+  rev: number;
+  /** Set while an assistant is asking for the draft to be sent. */
+  sendRequestedAt: string | null;
   rendered: string;
 }
 

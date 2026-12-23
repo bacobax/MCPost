@@ -2,15 +2,16 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { apiTokenContext } from '../../auth/context.js';
 import { idParams, objectIdString, toObjectId } from '../../lib/ids.js';
-import { rateLimitHook } from '../../plugins/rate-limit.js';
-import { draftFields, draftPatchFields, hasChange, tooManyRecipients, withinRecipients } from '../../lib/mail-input.js';
+import { draftFields, draftPatchFields, draftRev, hasChange, tooManyRecipients, withinRecipients } from '../../lib/mail-input.js';
 
 /**
  * Drafts — SPEC §5. Auth: API token (guard in ./index.ts). The logic is in src/services/drafts.ts.
  *
- * LLMs can only draft: sending exists on REST only, needs `mail:send`, and is never an MCP tool.
+ * No API token can send. These routes write drafts and ask for one to be sent; sending itself is
+ * POST /me/drafts/:id/send, with the user's login session (src/routes/me.ts).
  * Draft shape: { id, mailboxId, to, cc, bcc, subject, text, inReplyTo, references, savedToProvider,
- *                status: 'draft' | 'sent', updatedAt, rendered }
+ *                status: 'draft' | 'sent', updatedAt, rev, sendRequestedAt, rendered }
+ *   `rev` goes up with every change; `sendRequestedAt` is set while the user is asked to send it.
  *   `rendered` = the draft as ready-to-copy text (headers + body).
  * What a draft may contain is in src/lib/mail-input.ts, shared with the MCP tools.
  */
@@ -28,15 +29,17 @@ const draftView = z.object({
   savedToProvider: z.boolean(),
   status: z.enum(['draft', 'sent']),
   updatedAt: z.string(),
+  rev: z.number(),
+  sendRequestedAt: z.string().nullable(),
   rendered: z.string(),
 });
 
 const createBody = z.object(draftFields).strict().refine(withinRecipients, tooManyRecipients);
 
 const patchBody = z
-  .object(draftPatchFields)
+  .object({ ...draftPatchFields, rev: draftRev.optional() })
   .strict()
-  .refine(hasChange, { message: 'send at least one field to change' })
+  .refine(({ rev: _rev, ...patch }) => hasChange(patch), { message: 'send at least one field to change' })
   .refine(withinRecipients, tooManyRecipients);
 
 export const draftRoutes: FastifyPluginAsyncZod = async (app) => {
@@ -93,7 +96,9 @@ export const draftRoutes: FastifyPluginAsyncZod = async (app) => {
 
   /**
    * PATCH /drafts/:id — edit a draft.  §5
-   * Body: any of { to, cc, bcc, subject, text } (at least one)
+   * Body: any of { to, cc, bcc, subject, text } (at least one), and optionally rev
+   * With `rev`, a draft that has changed since → 409 draft_changed, and nothing is written.
+   * An edit withdraws a pending send request.
    * The edited draft keeps at most 50 recipients in all, else 400 validation_failed.
    * If saved to the provider, the old copy in \Drafts is replaced (APPEND new, delete old UID).
    * Sent drafts, or one being sent, can't be edited → 409 draft_not_editable.
@@ -120,32 +125,24 @@ export const draftRoutes: FastifyPluginAsyncZod = async (app) => {
   );
 
   /**
-   * POST /drafts/:id/send — send over SMTP.  §5
-   * Scope: mail:send   REST ONLY — never registered as an MCP tool.   Rate-limited per user.
-   * After sending: append to \Sent unless the provider does it itself (Gmail does);
-   * remove the provider draft copy; status → 'sent'.
-   * 200: { id, status: 'sent', messageId }
-   * Already sent or being sent → 409 draft_not_sendable. The provider refusing the recipients → 422
-   * send_rejected, refusing the login → 422 mailbox_login_failed, unreachable → 502. In all three
-   * nothing was sent and the draft stays a draft. (A timeout can leave it unknown whether the
-   * provider took the message: check Sent before retrying.)
+   * POST /drafts/:id/send-request — ask the user to send this draft. Sends nothing.  §5
+   * The draft then waits in the web app, where only the user's login can send it
+   * (POST /me/drafts/:id/send). Any later change to the draft withdraws the request.
+   * 200: Draft (with sendRequestedAt)     Already sent or being sent → 409 draft_not_sendable.
    */
   app.post(
-    '/drafts/:id/send',
-    {
-      config: { scope: 'mail:send', restOnly: true },
-      preHandler: rateLimitHook(
-        app,
-        'drafts-send',
-        app.config.rateLimit.authMax,
-        app.config.rateLimit.window,
-        (request) => request.user?.id.toHexString() ?? request.ip,
-      ),
-      schema: {
-        params: idParams,
-        response: { 200: z.object({ id: z.string(), status: z.literal('sent'), messageId: z.string() }) },
-      },
-    },
-    async (request) => svc().send(apiTokenContext(request).user.id, toObjectId(request.params.id)),
+    '/drafts/:id/send-request',
+    { ...write, schema: { params: idParams, response: { 200: draftView } } },
+    async (request) => svc().requestSend(apiTokenContext(request).user.id, toObjectId(request.params.id)),
+  );
+
+  /**
+   * DELETE /drafts/:id/send-request — withdraw the request; the draft stays.  §5
+   * 200: Draft     Already sent or being sent → 409 draft_not_sendable.
+   */
+  app.delete(
+    '/drafts/:id/send-request',
+    { ...write, schema: { params: idParams, response: { 200: draftView } } },
+    async (request) => svc().cancelSendRequest(apiTokenContext(request).user.id, toObjectId(request.params.id)),
   );
 };

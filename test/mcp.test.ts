@@ -45,6 +45,8 @@ const TOOLS: Record<string, { scope: Scope; args: Record<string, unknown> }> = {
   update_draft: { scope: 'drafts:write', args: { draftId: 'a'.repeat(24), text: 't' } },
   list_drafts: { scope: 'drafts:write', args: {} },
   delete_draft: { scope: 'drafts:write', args: { draftId: 'a'.repeat(24) } },
+  request_send: { scope: 'drafts:write', args: { draftId: 'a'.repeat(24) } },
+  cancel_send_request: { scope: 'drafts:write', args: { draftId: 'a'.repeat(24) } },
   track_thread: { scope: 'threads:write', args: { mailboxId: 'a'.repeat(24), messageId: '<m7@x>' } },
   untrack_thread: { scope: 'threads:write', args: { threadId: 'a'.repeat(24) } },
   list_threads: { scope: 'threads:read', args: {} },
@@ -307,6 +309,23 @@ describe('mcp', () => {
     expect(sent).toBe(0);
   });
 
+  it('request_send only asks: nothing is sent, and a later edit withdraws the request', async () => {
+    const t = await setup();
+    const { id } = trusted(await call(t.client, 'create_draft', draft(t.box)));
+    const asked = await call(t.client, 'request_send', { draftId: id });
+    expect(trusted(asked)).toMatchObject({ id, status: 'draft', rev: 0, sendRequestedAt: expect.any(String) });
+    // Who it would go to is shown, as data: it may have been copied from mail.
+    expect(untrusted(asked)).toMatchObject({ to: ['bob@x.test'] });
+    expect(untrusted(asked)).not.toHaveProperty('text');
+    expect(sent).toBe(0);
+    await call(t.client, 'update_draft', { draftId: id, text: 'Changed' });
+    expect((await c.drafts.findOne({}))?.sendRequestedAt).toBeNull();
+    await call(t.client, 'request_send', { draftId: id });
+    expect(trusted(await call(t.client, 'cancel_send_request', { draftId: id }))).toMatchObject({ sendRequestedAt: null });
+    expect(await c.drafts.countDocuments()).toBe(1);
+    expect(sent).toBe(0);
+  });
+
   it('refuses what REST refuses in a draft', async () => {
     const t = await setup();
     const many = Array.from({ length: 17 }, (_, i) => `a${i}@x.test`);
@@ -362,6 +381,8 @@ describe('mcp', () => {
       ['create_draft', draft(a.box)],
       ['update_draft', { draftId, text: 'x' }],
       ['delete_draft', { draftId }],
+      ['request_send', { draftId }],
+      ['cancel_send_request', { draftId }],
       ['track_thread', { mailboxId: a.box, messageId: '<m7@x>' }],
       ['get_thread', { threadId }],
       ['untrack_thread', { threadId }],

@@ -1,5 +1,5 @@
 import { ObjectId, type Db } from 'mongodb';
-import type { Scope } from '../auth/scopes.js';
+import { knownScopes, type Scope } from '../auth/scopes.js';
 import { collections, type ApiTokenDoc } from '../db/collections.js';
 import { randomSecret, sha256Hex } from '../lib/tokens.js';
 
@@ -42,7 +42,7 @@ function toView(doc: ViewDoc): ApiTokenView {
   return {
     id: doc._id.toHexString(),
     name: doc.name,
-    scopes: doc.scopes,
+    scopes: knownScopes(doc.scopes),
     prefix: doc.prefix,
     createdAt: doc.createdAt.toISOString(),
     lastUsedAt: iso(doc.lastUsedAt),
@@ -142,7 +142,7 @@ export async function findUsableApiToken(db: Db, value: string): Promise<UsableA
     },
     { projection: { userId: 1, scopes: 1 } },
   );
-  return doc ? { id: doc._id, userId: doc.userId, scopes: doc.scopes } : null;
+  return doc ? { id: doc._id, userId: doc.userId, scopes: knownScopes(doc.scopes) } : null;
 }
 
 /**

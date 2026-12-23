@@ -9,7 +9,6 @@ const SCOPES = [
   ['threads:read', 'Read tracked threads', 'threads:read'],
   ['threads:write', 'Track threads', 'threads:write'],
   ['mailboxes:write', 'Manage mailboxes', 'mailboxes:write'],
-  ['mail:send', 'Send mail', 'REST only, never through MCP'],
 ] as const;
 
 const active = (t: ApiToken) => !t.revokedAt && (!t.expiresAt || new Date(t.expiresAt) > new Date());
@@ -17,7 +16,7 @@ const active = (t: ApiToken) => !t.revokedAt && (!t.expiresAt || new Date(t.expi
 export function Access() {
   const list = useLoad(async () => (await session<{ items: ApiToken[] }>('GET', '/me/api-tokens')).items.filter(active), 'tokens');
   const [name, setName] = useState('');
-  // The LLM preset: no sending, no mailbox registration.
+  // The LLM preset: no mailbox registration. No token can send.
   const [scopes, setScopes] = useState<string[]>(['mail:read', 'drafts:write', 'threads:read', 'threads:write']);
   const [expiry, setExpiry] = useState('');
   const [secret, setSecret] = useState<{ title: string; value: string }>();
@@ -43,7 +42,7 @@ export function Access() {
   return (
     <Page
       title="API access"
-      subtitle="Tokens for your scripts and AI assistants"
+      subtitle="Tokens for your scripts and AI assistants. None of them can send mail."
       actions={
         <button type="button" aria-pressed={changing} onClick={() => setChanging(!changing)}>
           Change password
@@ -68,11 +67,10 @@ export function Access() {
                     </span>
                     <span className="row">
                       {t.scopes.map((s) => (
-                        <span className={s === 'mail:send' ? 'pill warn' : 'pill'} key={s}>
+                        <span className="pill" key={s}>
                           {s}
                         </span>
                       ))}
-                      {!t.scopes.includes('mail:send') && <span className="pill good">Can’t send</span>}
                     </span>
                   </div>
                   {/* This tab's own token is managed by the app: rotating it here would only break the tab. */}

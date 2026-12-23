@@ -155,12 +155,14 @@ describe('requireApiToken', () => {
       for (const [method, url] of [
         ['POST', '/mailboxes'],
         ['DELETE', `/mailboxes/${new ObjectId().toHexString()}`],
-        ['POST', `/drafts/${new ObjectId().toHexString()}/send`],
       ] as const) {
         const res = await app.inject({ method, url, headers: bearer(token) });
         expect(res.statusCode, `${method} ${url}`).toBe(403);
         expect(res.json().error).toBe('insufficient_scope');
       }
+      // Sending is not a scope at all: only a login session may, and an API token is not one.
+      const sending = await app.inject({ method: 'POST', url: `/me/drafts/${new ObjectId().toHexString()}/send`, headers: bearer(token), payload: { rev: 0 } });
+      expect(sending.statusCode).toBe(401);
     });
 
     /** What each mail route needs, written out so a change of scope is a deliberate edit (SPEC §1.4, §3 to §6). */
@@ -181,7 +183,8 @@ describe('requireApiToken', () => {
       ['GET', '/drafts/0123456789abcdef01234567', 'drafts:write'],
       ['PATCH', '/drafts/0123456789abcdef01234567', 'drafts:write'],
       ['DELETE', '/drafts/0123456789abcdef01234567', 'drafts:write'],
-      ['POST', '/drafts/0123456789abcdef01234567/send', 'mail:send'],
+      ['POST', '/drafts/0123456789abcdef01234567/send-request', 'drafts:write'],
+      ['DELETE', '/drafts/0123456789abcdef01234567/send-request', 'drafts:write'],
       ['GET', '/threads', 'threads:read'],
       ['POST', '/threads', 'threads:write'],
       ['GET', '/threads/0123456789abcdef01234567', 'threads:read'],

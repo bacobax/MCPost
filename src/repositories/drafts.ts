@@ -50,20 +50,36 @@ export function listDrafts(
 
 export type DraftContent = Pick<DraftDoc, 'to' | 'cc' | 'bcc' | 'subject' | 'text'>;
 
-/** Edits a draft only while it is still a plain draft. false = it was sent (or is being sent) meanwhile. */
+/** Matches a draft at this revision; drafts stored before revisions existed count as 0. */
+const atRev = (rev: number) => (rev === 0 ? { $in: [0, null] as unknown as number[] } : rev);
+
+/**
+ * Edits a draft only while it is still a plain draft at the revision the edit was made from, and
+ * withdraws any request to send it. false = it was sent, is being sent, or changed meanwhile.
+ */
 export async function updateDraftContent(
   db: Db,
   userId: ObjectId,
   id: ObjectId,
   content: DraftContent,
   providerCopy: ProviderCopy | null,
+  rev: number,
   now: Date,
 ): Promise<boolean> {
   const res = await collections(db).drafts.updateOne(
-    { _id: id, userId, status: 'draft' },
-    { $set: { ...content, providerCopy, updatedAt: now } },
+    { _id: id, userId, status: 'draft', rev: atRev(rev) },
+    { $set: { ...content, providerCopy, updatedAt: now, sendRequestedAt: null, rev: rev + 1 } },
   );
   return res.matchedCount > 0;
+}
+
+/** Marks a draft as waiting for the user to send it (or not any more). null = not a plain draft. */
+export function setSendRequest(db: Db, userId: ObjectId, id: ObjectId, at: Date | null): Promise<DraftDoc | null> {
+  return collections(db).drafts.findOneAndUpdate(
+    { _id: id, userId, status: 'draft' },
+    { $set: { sendRequestedAt: at } },
+    { returnDocument: 'after' },
+  );
 }
 
 /** Deletes unless a send is in progress. */
@@ -77,12 +93,14 @@ const STALE_SEND_MS = 5 * 60_000;
 /**
  * Takes the send claim in one atomic write, so two requests can't both send. A claim older than five
  * minutes is treated as abandoned (the process died mid-send).
+ * The revision is part of the same write: what is claimed is what the sender read.
  */
-export function claimDraftForSend(db: Db, userId: ObjectId, id: ObjectId, now: Date): Promise<DraftDoc | null> {
+export function claimDraftForSend(db: Db, userId: ObjectId, id: ObjectId, rev: number, now: Date): Promise<DraftDoc | null> {
   return collections(db).drafts.findOneAndUpdate(
     {
       _id: id,
       userId,
+      rev: atRev(rev),
       $or: [{ status: 'draft' }, { status: 'sending', sendingAt: { $lt: new Date(now.getTime() - STALE_SEND_MS) } }],
     },
     { $set: { status: 'sending', sendingAt: now } },
@@ -97,6 +115,6 @@ export async function releaseSendClaim(db: Db, userId: ObjectId, id: ObjectId): 
 export async function markDraftSent(db: Db, userId: ObjectId, id: ObjectId, now: Date): Promise<void> {
   await collections(db).drafts.updateOne(
     { _id: id, userId },
-    { $set: { status: 'sent', sendingAt: null, sentAt: now, providerCopy: null, updatedAt: now } },
+    { $set: { status: 'sent', sendingAt: null, sentAt: now, providerCopy: null, sendRequestedAt: null, updatedAt: now } },
   );
 }

@@ -29,7 +29,7 @@ tests {
   test("returns 201", function () {
     expect(res.getStatus()).to.equal(201);
   });
-  test("has the llm scopes only: no mailboxes:write, no mail:send", function () {
+  test("has the llm scopes only: no mailboxes:write", function () {
     const body = res.getBody();
     expect(body.token).to.match(/^mcp_[A-Za-z0-9_-]{43}$/);
     expect(body.scopes).to.have.members(["mail:read", "drafts:write", "threads:read", "threads:write"]);

@@ -52,8 +52,6 @@ declare module 'fastify' {
   interface FastifyContextConfig {
     /** API token scope this route requires (SPEC §1.4). Checked by requireApiToken. */
     scope?: Scope;
-    /** true = the route is never exposed as an MCP tool (e.g. sending). Documentation aid. */
-    restOnly?: boolean;
     /**
      * true = this route has no single scope because it checks scopes per tool (/mcp, SPEC §8).
      * A route behind requireApiToken with neither `scope` nor this is refused, so a forgotten

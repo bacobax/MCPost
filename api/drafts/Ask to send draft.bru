@@ -1,0 +1,38 @@
+meta {
+  name: Ask to send draft
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/drafts/{{draftId}}/send-request
+  body: none
+  auth: inherit
+}
+
+script:pre-request {
+  // Needs a draft made by Create draft. Sends nothing.
+  if (!/^[a-f0-9]{24}$/.test(bru.getVar("draftId") || "")) {
+    bru.runner.skipRequest();
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 200) {
+    bru.setVar("draftRev", res.getBody().rev);
+  }
+}
+
+tests {
+  test("returns 200 and waits for the user", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().status).to.equal("draft");
+    expect(res.getBody().sendRequestedAt).to.be.a("string");
+  });
+}
+
+docs {
+  POST /drafts/:id/send-request — SPEC §5
+
+  Scope drafts:write. Asks the user to send the draft; nothing is sent. Saves `draftRev`.
+}

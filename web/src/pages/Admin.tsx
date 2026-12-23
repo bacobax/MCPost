@@ -384,7 +384,7 @@ function Person(props: { adminKey: string; id: string; onChange: () => void }) {
             </span>
             <span className="row">
               {t.scopes.map((s) => (
-                <span className={s === 'mail:send' ? 'pill warn' : 'pill'} key={s}>
+                <span className="pill" key={s}>
                   {s}
                 </span>
               ))}

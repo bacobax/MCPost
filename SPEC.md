@@ -84,9 +84,10 @@ Rules:
 | `threads:read` | Read tracked threads |
 | `threads:write` | Track and untrack threads |
 | `mailboxes:write` | Register and remove mailboxes |
-| `mail:send` | Send a draft over SMTP (**REST only**) |
 
-The **LLM preset** gives `mail:read`, `drafts:write`, `threads:read` and `threads:write`. It leaves out `mailboxes:write` and `mail:send`.
+The **LLM preset** gives `mail:read`, `drafts:write`, `threads:read` and `threads:write`. It leaves out `mailboxes:write`.
+
+**No scope allows sending.** Sending takes the user's login session (§5), so no API token can send, whoever holds it. A `mail:send` scope existed earlier; a stored token that still lists it keeps working without it.
 
 ### 1.5 Ownership
 Every mailbox, draft and thread has a `userId`. Every query is filtered by the caller's `userId`. If a resource belongs to someone else, the server answers `404`, not `403`, so it doesn't reveal that the resource exists.
@@ -113,6 +114,7 @@ The one exception is the admin, who can see for each user (`GET /admin/users/:id
 | `GET`, `POST /me/api-tokens` | Session | List or create API tokens (list: `{ "items": […] }`) |
 | `POST /me/api-tokens/:id/rotate` | Session | Replace a token's value |
 | `DELETE /me/api-tokens/:id` | Session | Revoke a token |
+| `POST /me/drafts/:id/send` | Session | Send a draft: the user's approval (§5) |
 
 The request and response shapes are documented above each handler in `src/routes/`.
 
@@ -126,6 +128,7 @@ A browser front end (`web/`, React, built with Vite) served by the same process 
 
 - **Tokens.** The refresh token stays in the `HttpOnly` cookie (§1.3). The access token is kept in memory.
 - **Mail routes** need an API token (§1.4), so after sign-in the app creates one for the tab: name `Web app`, every scope, expiring after 12 hours. The value is kept in memory only; the browser stores its id, to rotate it after a reload. Sign-out revokes the web tokens of that browser **before** `/auth/logout`, because `/me` refuses afterwards.
+- **Sending** uses the session, not that token (§5). Drafts an assistant has asked to send come first in the Drafts screen. Before anything is sent the app shows the sending address, every recipient including Bcc, the subject and the whole text, and sends the revision that was shown.
 - **Admin screen** (`/app/#/admin`): the admin token is typed in, kept in memory only and forgotten on reload. It needs `ADMIN_ROUTES_ENABLED`.
 - **Inbox** works like a desktop mail client: a list of mailboxes, the messages grouped by mailbox address, and the open message. It loads the newest 30 messages of each mailbox separately, so a busy or failing mailbox doesn't hide another. The filter box searches only what is loaded. Only INBOX is shown.
 - **Admin screen** lists users and invites with status filters and optional grouping, shows one user's mailboxes and tokens (§1.5), and can delete both for good (§1.2). Deleting a user asks for the username.
@@ -232,20 +235,23 @@ Special folders such as Drafts and Sent are found through **IMAP SPECIAL-USE** (
 - A mailbox removed while a draft is being created is `404`: no draft is stored, and a copy already appended to `\Drafts` is removed (best effort).
 - With `replyTo`, the server sets `In-Reply-To` and `References`, so the draft joins the right conversation when it is sent.
 - `GET /drafts`, `GET /drafts/:id`, `PATCH /drafts/:id`, `DELETE /drafts/:id`. Changing a draft also replaces the copy in the provider's Drafts folder.
-- `POST /drafts/:id/send` needs the `mail:send` scope and exists **only on REST**. It sends over SMTP, then saves a copy to `\Sent` unless the provider does that itself, as Gmail does.
+- `POST /me/drafts/:id/send` with `{ rev }` sends over SMTP, then saves a copy to `\Sent` unless the provider does that itself, as Gmail does. It takes the user's **login session**.
+- `POST` and `DELETE /drafts/:id/send-request` ask for a draft to be sent, and withdraw the request.
 
-**LLMs can only draft.** The MCP route has no send tool, whatever scopes its token has.
+**LLMs can only draft and ask.** No API token can send, over REST or MCP: the person who reads the draft and presses Send is the approval. A client that already holds the user's password, or drives a browser where the user is signed in, is outside what the server can prevent.
 
 Details (scope `drafts:write` for everything but sending):
 - **Input is checked so no field can add a header line or a hidden recipient.** Addresses are plain `user@host` (no display names), at most 254 characters, at least one in `to`, at most 50 recipients in all; the subject is one line of at most 500 characters; the text at most 200,000. Anything else is `400`. `replyTo.messageId` must look like `<id@host>`.
 - From is always the mailbox's address. The draft gets its own Message-ID when it is created; the copy at the provider and the message that is sent carry the same one.
 - `replyTo`: In-Reply-To is that Message-ID. References is the original's own References plus that Message-ID when the message is found in INBOX, otherwise just that Message-ID.
 - The provider is written first, then the database, so a provider failure (`502`, or `422 folder_not_found` if there is no `\Drafts` folder) stores nothing. The folder is found by IMAP SPECIAL-USE, never by name.
+- Every draft has a revision `rev`, which goes up with each change. `PATCH` may give the `rev` it was made from, and sending must: a draft that changed since is `409 draft_changed`, and nothing is written or sent. Two edits from one revision can't both win.
+- `sendRequestedAt` marks a draft that waits for the user. Asking changes nothing else; any change of content, sending, or withdrawing clears it.
 - `PATCH` replaces the provider copy: the new one is appended, then the old one is deleted, but only if the folder's UIDVALIDITY is still the stored one. A sent draft, or one being sent, is `409 draft_not_editable`.
 - `DELETE` also removes the provider copy; if the provider can't be reached the draft is still deleted here and a warning is logged. Removing a mailbox deletes its drafts here (not the provider's copies).
-- **Sending:** the draft is claimed with one atomic write (`draft` → `sending`), so two requests can't both send; the loser gets `409 draft_not_sendable`. A claim older than five minutes counts as abandoned. The message goes over SMTP to to, cc and bcc (Bcc travels in the envelope only, never as a header). A provider that refuses the recipients is `422 send_rejected`, the login `422 mailbox_login_failed`, an unreachable server `502`; in all three the draft stays a draft. After sending the draft is marked sent, then the provider's draft copy is removed and, for providers that don't file it themselves (Aruba, not Gmail), a copy is appended to `\Sent`. Those clean-up steps are best effort and never turn a sent message into an error.
+- **Sending:** the draft is claimed with one atomic write (`draft` → `sending`, at the revision given), so two requests can't both send and nothing unread goes out; the loser gets `409 draft_not_sendable`. A claim older than five minutes counts as abandoned. The message goes over SMTP to to, cc and bcc (Bcc travels in the envelope only, never as a header). A provider that refuses the recipients is `422 send_rejected`, the login `422 mailbox_login_failed`, an unreachable server `502`; in all three the draft stays a draft. After sending the draft is marked sent, then the provider's draft copy is removed and, for providers that don't file it themselves (Aruba, not Gmail), a copy is appended to `\Sent`. Those clean-up steps are best effort and never turn a sent message into an error.
 - A timeout can leave it unknown whether the provider took the message: check Sent before retrying.
-- `POST /drafts/:id/send` is rate-limited per user (same limit as `/auth/*`).
+- `POST /me/drafts/:id/send` is rate-limited per user (same limit as `/auth/*`).
 - Another user's draft or mailbox is `404`, and no provider is contacted.
 
 ---
@@ -324,10 +330,11 @@ Later: a pluggable `Notifier` interface, a channel per user (webhook, email, ntf
 | `get_message` (`folder` required) | `mail:read` |
 | `search_messages`, `get_messages`, `get_conversation`, `list_folders` | `mail:read` |
 | `create_draft`, `update_draft`, `list_drafts`, `delete_draft` | `drafts:write` |
+| `request_send`, `cancel_send_request` | `drafts:write` |
 | `track_thread`, `untrack_thread` | `threads:write` |
 | `list_threads`, `get_thread` | `threads:read` |
 
-No send tool, no mailbox registration, no token or admin tools.
+No send tool, no mailbox registration, no token or admin tools. `request_send` only marks a draft for the user to send (§5).
 
 - A token is offered only the tools its scopes allow, and each call checks the scope again.
 - Inputs are checked like the REST ones (the same draft and tracking rules). `track_thread` counts against the same per-user limit as `POST /threads`.
@@ -338,7 +345,7 @@ No send tool, no mailbox registration, no token or admin tools.
 ### 8.1 Email content is untrusted
 Anyone in the world can write the emails an LLM reads, so they may contain prompt injection. To limit the damage:
 - tool results mark email content clearly as untrusted data: the server's own fields (ids, status, counts) come in one block, everything taken from mail in a second one, between markers with a random part that an email can't guess. The server's `instructions` tell the model the same;
-- the LLM can't send, so the worst it can do is write a bad draft, which a person reviews before sending (including its recipients);
+- the LLM can't send, so the worst it can do is write a bad draft and ask for it to be sent: a person reads it, recipients included, before it goes;
 - the LLM can't widen its own rights (§1.4).
 
 ---
@@ -384,7 +391,7 @@ The server refuses to start if the database can't be reached within `MONGODB_TIM
 | `sessions` | One document per refresh token: `_id, userId, familyId, refreshHash (unique), createdAt, expiresAt (TTL), rotatedAt, revokedAt`. Expired ones are deleted by MongoDB. |
 | `apiTokens` | `_id, userId, name, tokenHash (unique), prefix, scopes[], createdAt, expiresAt, lastUsedAt, revokedAt`. Revoked tokens are kept (they show in the list with `revokedAt`). |
 | `mailboxes` | `_id, userId, provider, address, credEnc, label, createdAt` |
-| `drafts` | `_id, userId, mailboxId, to, cc, bcc, subject, text, inReplyTo, references, providerUid?, status (draft/sent), updatedAt` |
+| `drafts` | `_id, userId, mailboxId, to, cc, bcc, subject, text, messageId, inReplyTo, references, providerCopy?, status (draft/sending/sent), rev, sendRequestedAt, createdAt, updatedAt` |
 | `threads` | `_id, userId, mailboxId, subject, participants[], gmThreadId?, knownMessageIds[], status (active/paused), unread, messageCount, lastActivityAt, createdAt, updatedAt, resumeFrom?` |
 | `threadMessages` | `_id, threadId, userId, mailboxId, messageId, inReplyTo, references[], from, to, cc, date, subject, text, folder, uid` |
 | `watchState` | `_id, userId, mailboxId, folder, uidValidity, lastUid, rev, scannedAt` |
@@ -426,7 +433,7 @@ Because the watcher holds IMAP IDLE connections open, the server **must run all 
 
 ## 14. Out of scope for v1
 - Outside notifications for thread activity (§7)
-- Sending from MCP or LLMs
+- Sending without the user: from MCP, from an API token, or on a standing permission
 - OAuth2 login with Google
 - Downloading attachments, and attachments on drafts
 - In the web app: searching, deleting or archiving mail, paging, and downloading attachments

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { mail } from '../api.js';
+import { ApiError, mail, session } from '../api.js';
 import type { Draft, Mailbox, Reply } from '../types.js';
 import { Alert, Confirm, Field, Page, mayLeave, notify, setUnsaved, useAction, useLoad, when } from '../ui.js';
 
@@ -60,12 +60,21 @@ export function Drafts({ reply, startNew, onReplyUsed }: { reply: Reply | null; 
     return { drafts: drafts.items, mailboxes: mailboxes.items };
   }, 'drafts');
 
+  // A request to send may have arrived while the window was in the background.
+  useEffect(() => {
+    window.addEventListener('focus', list.reload);
+    return () => window.removeEventListener('focus', list.reload);
+  }, [list.reload]);
+
   const loaded = list.data?.drafts ?? [];
+  /** What was last saved here stands until the list has caught up with it. */
+  const newer = (a: Draft, b: Draft) => a.rev > b.rev || (a.rev === b.rev && a.status === 'sent' && b.status !== 'sent');
   const merged =
     latest && !loaded.some((d) => d.id === latest.id)
       ? [latest, ...loaded]
-      : loaded.map((d) => (d.id === latest?.id && latest.updatedAt >= d.updatedAt ? latest : d));
-  const drafts = merged.filter((d) => !deleted.includes(d.id));
+      : loaded.map((d) => (d.id === latest?.id && newer(latest, d) ? latest : d));
+  // The ones waiting to be sent come first.
+  const drafts = merged.filter((d) => !deleted.includes(d.id)).sort((a, b) => Number(!!b.sendRequestedAt) - Number(!!a.sendRequestedAt));
   const draft = selected === 'new' ? undefined : (drafts.find((d) => d.id === selected) ?? drafts[0]);
   const isNew = selected === 'new';
   useEffect(() => {
@@ -75,7 +84,7 @@ export function Drafts({ reply, startNew, onReplyUsed }: { reply: Reply | null; 
   return (
     <Page
       title="Drafts"
-      subtitle="Nothing is sent until you press Send"
+      subtitle="Nothing is sent until you press Send, even when an assistant asks"
       actions={
         <button type="button" onClick={() => mayLeave() && (setReplying(null), setSelected('new'), setEditor((n) => n + 1))}>
           New draft
@@ -100,9 +109,13 @@ export function Drafts({ reply, startNew, onReplyUsed }: { reply: Reply | null; 
                   <span className="muted small">{when(d.updatedAt)}</span>
                 </span>
                 <span className="subject">{d.subject || '(no subject)'}</span>
-                <span className="muted small">
-                  {d.status === 'sent' ? 'Sent' : d.savedToProvider ? 'Copy in mailbox Drafts' : 'Only in MCPost'}
-                </span>
+                {d.sendRequestedAt ? (
+                  <span className="pill warn">Waiting for you to send</span>
+                ) : (
+                  <span className="muted small">
+                    {d.status === 'sent' ? 'Sent' : d.savedToProvider ? 'Copy in mailbox Drafts' : 'Only in MCPost'}
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -117,6 +130,7 @@ export function Drafts({ reply, startNew, onReplyUsed }: { reply: Reply | null; 
               setSelected(next.id);
               list.reload();
             }}
+            onStale={list.reload}
             onDeleted={(id) => {
               setDeleted((ids) => [...ids, id]);
               setSelected(undefined);
@@ -135,6 +149,8 @@ function Editor(props: {
   reply: Reply | null;
   mailboxes: Mailbox[];
   onSaved: (draft: Draft) => void;
+  /** The server has a newer version of this draft than the one shown. */
+  onStale: () => void;
   onDeleted: (id: string) => void;
 }) {
   const { draft } = props;
@@ -157,6 +173,31 @@ function Editor(props: {
     return () => setUnsaved(false);
   }, [edited]);
 
+  const show = (next: Draft) => {
+    setSaved(next);
+    setForm(formOf(next));
+    setConfirming(false);
+  };
+
+  // The draft can change behind this screen (an assistant edits it, or asks to send it). With nothing
+  // typed here the new version is simply shown; otherwise the person chooses.
+  const incoming = props.draft && saved && props.draft.id === saved.id && props.draft.rev >= saved.rev ? props.draft : undefined;
+  const behind = !!incoming && incoming.rev > saved!.rev;
+  useEffect(() => {
+    if (!incoming || edited) return;
+    if (behind || incoming.sendRequestedAt !== saved!.sendRequestedAt) show(incoming);
+  }, [incoming?.rev, incoming?.sendRequestedAt]);
+
+  /** A refusal because the draft moved on: fetch it, so the person can read it again. */
+  const checked = async <T,>(request: Promise<T>): Promise<T> => {
+    try {
+      return await request;
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'draft_changed') props.onStale();
+      throw err;
+    }
+  };
+
   const change = (patch: Partial<Form>) => {
     setForm({ ...form, ...patch });
     setConfirming(false);
@@ -174,7 +215,7 @@ function Editor(props: {
       text: form.text,
     };
     const next = saved
-      ? await mail<Draft>('PATCH', `/drafts/${saved.id}`, fields)
+      ? await checked(mail<Draft>('PATCH', `/drafts/${saved.id}`, { ...fields, rev: saved.rev }))
       : await mail<Draft>('POST', `/mailboxes/${mailboxId}/drafts`, {
           ...fields,
           saveToProvider: form.keep,
@@ -227,6 +268,38 @@ function Editor(props: {
           Sent. It can no longer be edited.
         </div>
       )}
+      {saved?.sendRequestedAt && !sent && (
+        <div className="notice warn" role="status">
+          <strong>Your assistant asks to send this.</strong>
+          <span>Check the recipients and the whole message. Nothing goes out until you send it.</span>
+          <div>
+            <button
+              type="button"
+              disabled={action.busy}
+              onClick={() =>
+                void action.run(async () => {
+                  const next = await mail<Draft>('DELETE', `/drafts/${saved.id}/send-request`);
+                  setSaved(next);
+                  props.onSaved(next);
+                  notify('Not sent. The draft is still here.');
+                })
+              }
+            >
+              Don’t send
+            </button>
+          </div>
+        </div>
+      )}
+      {behind && edited && (
+        <div className="notice warn" role="alert">
+          <strong>This draft changed since you opened it.</strong>
+          <div>
+            <button type="button" onClick={() => show(incoming!)}>
+              Drop my edits and show the new version
+            </button>
+          </div>
+        </div>
+      )}
       {input('to', 'To (separate addresses with commas)')}
       {input('cc', 'Cc')}
       {input('bcc', 'Bcc')}
@@ -241,9 +314,13 @@ function Editor(props: {
       {confirming && (
         <div className="notice warn" role="alert">
           <strong>Send this? It can’t be unsent.</strong>
-          <span>To: {form.to}</span>
-          <span>Cc: {form.cc || 'nobody'}</span>
-          <span>Bcc: {form.bcc || 'nobody'}</span>
+          <span>From: {props.mailboxes.find((m) => m.id === (saved?.mailboxId ?? mailboxId))?.address}</span>
+          <span>To: {split(form.to).join(', ')}</span>
+          <span>Cc: {split(form.cc).join(', ') || 'nobody'}</span>
+          <span>Bcc: {split(form.bcc).join(', ') || 'nobody'}</span>
+          <span>Subject: {form.subject || '(no subject)'}</span>
+          {/* The whole text, not a scrolling box: nothing can hide further down. */}
+          <div className="body review">{form.text}</div>
           <div className="row">
             <button
               type="button"
@@ -255,9 +332,11 @@ function Editor(props: {
                   const next = await save();
                   // Shown as saved even if sending fails, so a retry doesn't make a second draft.
                   props.onSaved(next);
-                  await mail('POST', `/drafts/${next.id}/send`);
-                  setSaved({ ...next, status: 'sent' });
-                  props.onSaved({ ...next, status: 'sent' });
+                  // The session, not an API token: only the signed-in person can send (SPEC §5).
+                  await checked(session('POST', `/me/drafts/${next.id}/send`, { rev: next.rev }));
+                  const done: Draft = { ...next, status: 'sent', sendRequestedAt: null };
+                  setSaved(done);
+                  props.onSaved(done);
                   notify('Sent');
                 })
               }

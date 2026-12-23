@@ -5,7 +5,7 @@ import { collections, type ProviderCopy } from '../src/db/collections.js';
 import { AppError } from '../src/lib/errors.js';
 import type { MailReader } from '../src/services/mail-reader.js';
 import type { MailWriter } from '../src/services/mail-writer.js';
-import { bearer, buildTestApp, closeTestApp, seedApiToken, seedUser } from './helpers.js';
+import { bearer, buildTestApp, closeTestApp, loginUser, seedApiToken } from './helpers.js';
 
 /** Drafts and sending — SPEC §5. The provider (IMAP APPEND, SMTP) is a fake: no socket is opened. */
 
@@ -78,10 +78,13 @@ describe('drafts', () => {
     await Promise.all([c.users.deleteMany({}), c.apiTokens.deleteMany({}), c.mailboxes.deleteMany({}), c.drafts.deleteMany({})]);
   });
 
-  async function user(name: string, scopes: Parameters<typeof seedApiToken>[2] = ['drafts:write', 'mailboxes:write', 'mail:send']) {
-    const userId = await seedUser(app, name);
-    return { userId, headers: bearer((await seedApiToken(app, userId, scopes)).token) };
+  async function user(name: string, scopes: Parameters<typeof seedApiToken>[2] = ['drafts:write', 'mailboxes:write']) {
+    const { userId, session } = await loginUser(app, `u-${name}`);
+    return { userId, session, headers: bearer((await seedApiToken(app, userId, scopes)).token) };
   }
+  /** Sending takes the user's session, never an API token. */
+  const send = (u: { session: Record<string, string> }, id: string, rev = 0) =>
+    app.inject({ method: 'POST', url: `/me/drafts/${id}/send`, headers: u.session, payload: { rev } });
   async function mailbox(h: Record<string, string>, provider: 'gmail' | 'aruba' = 'gmail', address = `${new ObjectId().toHexString().slice(-10)}@${provider === 'gmail' ? 'gmail.com' : 'aruba.it'}`) {
     const r = await app.inject({ method: 'POST', url: '/mailboxes', headers: h, payload: { provider, address, appPassword: 'pw-secret-1' } });
     expect(r.statusCode).toBe(201);
@@ -94,16 +97,13 @@ describe('drafts', () => {
     app.inject({ method, url, headers: h, ...(payload ? { payload } : {}) });
 
   describe('scopes', () => {
-    it('drafts need drafts:write; send needs mail:send (the LLM preset can draft but never send)', async () => {
+    it('drafts need drafts:write', async () => {
       const noScope = await user('a', ['mail:read']);
       const llm = await user('b', ['mail:read', 'drafts:write', 'threads:read', 'threads:write']);
       const box = await mailbox((await user('c')).headers);
       expect((await call(noScope.headers, 'GET', '/drafts')).statusCode).toBe(403);
       expect((await create(noScope.headers, box.id, body())).statusCode).toBe(403);
       expect((await call(llm.headers, 'GET', '/drafts')).statusCode).toBe(200);
-      const res = await call(llm.headers, 'POST', `/drafts/${new ObjectId().toHexString()}/send`);
-      expect(res.statusCode).toBe(403);
-      expect(res.json()).toMatchObject({ error: 'insufficient_scope', scope: 'mail:send' });
     });
   });
 
@@ -241,7 +241,9 @@ describe('drafts', () => {
       expect((await call(mallory.headers, 'GET', `/drafts/${d.id}`)).statusCode).toBe(404);
       expect((await call(mallory.headers, 'PATCH', `/drafts/${d.id}`, { subject: 'x' })).statusCode).toBe(404);
       expect((await call(mallory.headers, 'DELETE', `/drafts/${d.id}`)).statusCode).toBe(404);
-      expect((await call(mallory.headers, 'POST', `/drafts/${d.id}/send`)).statusCode).toBe(404);
+      expect((await send(mallory, d.id)).statusCode).toBe(404);
+      expect((await call(mallory.headers, 'POST', `/drafts/${d.id}/send-request`)).statusCode).toBe(404);
+      expect((await call(mallory.headers, 'DELETE', `/drafts/${d.id}/send-request`)).statusCode).toBe(404);
       expect(log).toEqual([]);
       expect(await c.drafts.countDocuments()).toBe(1);
     });
@@ -312,13 +314,13 @@ describe('drafts', () => {
     });
   });
 
-  describe('POST /drafts/:id/send', () => {
+  describe('POST /me/drafts/:id/send', () => {
     it('sends to to+cc+bcc in the envelope, hides Bcc in the message, and marks the draft sent', async () => {
       const u = await user('kim');
       const box = await mailbox(u.headers, 'gmail');
       const d = (await create(u.headers, box.id, body({ cc: ['cy@example.test'], bcc: ['hidden@example.test'], saveToProvider: true }))).json();
       log.length = 0;
-      const res = await call(u.headers, 'POST', `/drafts/${d.id}/send`);
+      const res = await send(u, d.id);
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ id: d.id, status: 'sent', messageId: expect.stringMatching(/^<[0-9a-f-]+@gmail\.com>$/) });
       expect(sent).toHaveLength(1);
@@ -337,15 +339,15 @@ describe('drafts', () => {
       const u = await user('lee');
       const box = await mailbox(u.headers, 'aruba');
       const d = (await create(u.headers, box.id, body())).json();
-      expect((await call(u.headers, 'POST', `/drafts/${d.id}/send`)).statusCode).toBe(200);
+      expect((await send(u, d.id)).statusCode).toBe(200);
       expect(log).toEqual(['smtp', 'saveSent']);
     });
 
     it('a sent draft can’t be sent again, edited or its send repeated: 409; it can be deleted', async () => {
       const u = await user('max');
       const d = (await create(u.headers, (await mailbox(u.headers)).id, body())).json();
-      await call(u.headers, 'POST', `/drafts/${d.id}/send`);
-      const again = await call(u.headers, 'POST', `/drafts/${d.id}/send`);
+      await send(u, d.id);
+      const again = await send(u, d.id);
       expect(again.statusCode).toBe(409);
       expect(again.json().error).toBe('draft_not_sendable');
       expect((await call(u.headers, 'PATCH', `/drafts/${d.id}`, { subject: 'x' })).json().error).toBe('draft_not_editable');
@@ -357,7 +359,7 @@ describe('drafts', () => {
       const u = await user('ned');
       const d = (await create(u.headers, (await mailbox(u.headers)).id, body())).json();
       sendDelay = 150;
-      const res = await Promise.all([1, 2, 3].map(() => call(u.headers, 'POST', `/drafts/${d.id}/send`)));
+      const res = await Promise.all([1, 2, 3].map(() => send(u, d.id)));
       expect(res.map((r) => r.statusCode).sort()).toEqual([200, 409, 409]);
       expect(sent).toHaveLength(1);
     });
@@ -368,7 +370,7 @@ describe('drafts', () => {
       let release!: () => void;
       const released = new Promise<void>((r) => (release = r));
       const inSmtp = new Promise<void>((started) => (gate = { started, release: released }));
-      const pending = call(u.headers, 'POST', `/drafts/${d.id}/send`);
+      const pending = send(u, d.id);
       // light-my-request only sends once the promise is observed.
       const done = pending.then((r) => r);
       await inSmtp;
@@ -387,13 +389,13 @@ describe('drafts', () => {
         [new AppError(502, 'mail_server_unreachable', 'down', { protocol: 'smtp' }), 502, 'mail_server_unreachable'],
       ] as const) {
         failSend = err;
-        const res = await call(u.headers, 'POST', `/drafts/${d.id}/send`);
+        const res = await send(u, d.id);
         expect(res.statusCode).toBe(status);
         expect(res.json().error).toBe(code);
         expect((await call(u.headers, 'GET', `/drafts/${d.id}`)).json().status).toBe('draft');
       }
       failSend = null;
-      expect((await call(u.headers, 'POST', `/drafts/${d.id}/send`)).statusCode).toBe(200);
+      expect((await send(u, d.id)).statusCode).toBe(200);
       expect(sent).toHaveLength(1);
     });
 
@@ -401,10 +403,10 @@ describe('drafts', () => {
       const u = await user('quin');
       const d = (await create(u.headers, (await mailbox(u.headers)).id, body())).json();
       await c.drafts.updateOne({ _id: new ObjectId(d.id) }, { $set: { status: 'sending', sendingAt: new Date(Date.now() - 6 * 60_000) } });
-      expect((await call(u.headers, 'POST', `/drafts/${d.id}/send`)).statusCode).toBe(200);
+      expect((await send(u, d.id)).statusCode).toBe(200);
       const fresh = (await create(u.headers, (await mailbox(u.headers)).id, body())).json();
       await c.drafts.updateOne({ _id: new ObjectId(fresh.id) }, { $set: { status: 'sending', sendingAt: new Date() } });
-      expect((await call(u.headers, 'POST', `/drafts/${fresh.id}/send`)).statusCode).toBe(409);
+      expect((await send(u, fresh.id)).statusCode).toBe(409);
     });
 
     it('send is rate-limited per user', async () => {
@@ -413,9 +415,91 @@ describe('drafts', () => {
       const ids = new ObjectId().toHexString();
       const max = app.config.rateLimit.authMax;
       let last = 0;
-      for (let i = 0; i < max + 1; i++) last = (await call(u.headers, 'POST', `/drafts/${ids}/send`)).statusCode;
+      for (let i = 0; i < max + 1; i++) last = (await send(u, ids)).statusCode;
       expect(last).toBe(429);
-      expect((await call(other.headers, 'POST', `/drafts/${ids}/send`)).statusCode).toBe(404);
+      expect((await send(other, ids)).statusCode).toBe(404);
+    });
+  });
+
+  describe('only the user can send', () => {
+    async function drafted(name: string) {
+      const u = await user(name);
+      const box = await mailbox(u.headers);
+      const d = (await create(u.headers, box.id, body())).json();
+      return { u, box, d };
+    }
+
+    it('no API token sends: not on the session route, and the old route is gone', async () => {
+      const { u, d } = await drafted('tina');
+      expect((await app.inject({ method: 'POST', url: `/me/drafts/${d.id}/send`, headers: u.headers, payload: { rev: 0 } })).statusCode).toBe(401);
+      expect((await call(u.headers, 'POST', `/drafts/${d.id}/send`)).statusCode).toBe(404);
+      expect(sent).toHaveLength(0);
+    });
+
+    it('a request to send waits for the user and sends nothing; it can be withdrawn', async () => {
+      const { u, d } = await drafted('uma');
+      expect(d).toMatchObject({ rev: 0, sendRequestedAt: null });
+      const asked = await call(u.headers, 'POST', `/drafts/${d.id}/send-request`);
+      expect(asked.statusCode).toBe(200);
+      expect(asked.json()).toMatchObject({ rev: 0, status: 'draft', sendRequestedAt: expect.any(String) });
+      expect(sent).toHaveLength(0);
+      const withdrawn = await call(u.headers, 'DELETE', `/drafts/${d.id}/send-request`);
+      expect(withdrawn.json()).toMatchObject({ status: 'draft', sendRequestedAt: null });
+      await call(u.headers, 'POST', `/drafts/${d.id}/send-request`);
+      expect((await send(u, d.id)).statusCode).toBe(200);
+      expect((await call(u.headers, 'GET', `/drafts/${d.id}`)).json().sendRequestedAt).toBeNull();
+      expect((await call(u.headers, 'POST', `/drafts/${d.id}/send-request`)).json().error).toBe('draft_not_sendable');
+    });
+
+    it('an edit withdraws the request, and what the user read before it can no longer be sent', async () => {
+      const { u, d } = await drafted('vic');
+      await call(u.headers, 'POST', `/drafts/${d.id}/send-request`);
+      const edited = (await call(u.headers, 'PATCH', `/drafts/${d.id}`, { to: ['other@example.test'] })).json();
+      expect(edited).toMatchObject({ rev: 1, sendRequestedAt: null });
+      const stale = await send(u, d.id, 0);
+      expect(stale.statusCode).toBe(409);
+      expect(stale.json().error).toBe('draft_changed');
+      expect(sent).toHaveLength(0);
+      expect((await call(u.headers, 'GET', `/drafts/${d.id}`)).json().status).toBe('draft');
+      expect((await send(u, d.id, 1)).statusCode).toBe(200);
+      expect(sent[0]?.envelopeTo).toEqual(['other@example.test']);
+    });
+
+    it('an edit made from an older revision is refused and writes nothing', async () => {
+      const { u, d } = await drafted('wes');
+      expect((await call(u.headers, 'PATCH', `/drafts/${d.id}`, { subject: 'second', rev: 0 })).statusCode).toBe(200);
+      const res = await call(u.headers, 'PATCH', `/drafts/${d.id}`, { subject: 'third', rev: 0 });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error).toBe('draft_changed');
+      expect((await call(u.headers, 'GET', `/drafts/${d.id}`)).json()).toMatchObject({ subject: 'second', rev: 1 });
+      expect((await call(u.headers, 'PATCH', `/drafts/${d.id}`, { rev: 1 })).statusCode).toBe(400);
+    });
+
+    it('two edits at once from the same revision: one wins, the other is refused', async () => {
+      const { u, d } = await drafted('xan');
+      const res = await Promise.all(['a', 'b'].map((subject) => call(u.headers, 'PATCH', `/drafts/${d.id}`, { subject })));
+      const codes = res.map((r) => r.statusCode).sort();
+      // Either they overlapped (one refused) or ran one after the other (both fine, two revisions).
+      expect([[200, 200], [200, 409]]).toContainEqual(codes);
+      expect((await call(u.headers, 'GET', `/drafts/${d.id}`)).json().rev).toBe(codes.filter((c) => c === 200).length);
+    });
+
+    it('a draft stored before revisions existed counts as revision 0', async () => {
+      const { u, d } = await drafted('yan');
+      await c.drafts.updateOne({ _id: new ObjectId(d.id) }, { $unset: { rev: '', sendRequestedAt: '' } });
+      expect((await call(u.headers, 'GET', `/drafts/${d.id}`)).json()).toMatchObject({ rev: 0, sendRequestedAt: null });
+      expect((await send(u, d.id, 0)).statusCode).toBe(200);
+    });
+
+    it('a stored token that still carries mail:send keeps working, without it', async () => {
+      const u = await user('zed');
+      await c.apiTokens.updateMany({ userId: u.userId }, { $push: { scopes: 'mail:send' as never } });
+      expect((await call(u.headers, 'GET', '/drafts')).statusCode).toBe(200);
+      const list = await app.inject({ method: 'GET', url: '/me/api-tokens', headers: u.session });
+      expect(list.statusCode).toBe(200);
+      expect(list.json().items[0].scopes).toEqual(['drafts:write', 'mailboxes:write']);
+      const seen = await app.inject({ method: 'GET', url: `/admin/users/${u.userId.toHexString()}`, headers: bearer(app.config.adminToken) });
+      expect(seen.statusCode).toBe(200);
     });
   });
 });

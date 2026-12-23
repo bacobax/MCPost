@@ -1,0 +1,30 @@
+meta {
+  name: Withdraw send request
+  type: http
+  seq: 6
+}
+
+delete {
+  url: {{baseUrl}}/drafts/{{draftId}}/send-request
+  body: none
+  auth: inherit
+}
+
+script:pre-request {
+  if (!/^[a-f0-9]{24}$/.test(bru.getVar("draftId") || "")) {
+    bru.runner.skipRequest();
+  }
+}
+
+tests {
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().sendRequestedAt).to.equal(null);
+  });
+}
+
+docs {
+  DELETE /drafts/:id/send-request — SPEC §5
+
+  Scope drafts:write. The draft stays; it just no longer waits to be sent.
+}

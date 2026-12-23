@@ -107,6 +107,10 @@ export interface DraftDoc {
   sentAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
+  /** Goes up with every change of content, so a send can name exactly what was read. Missing = 0. */
+  rev?: number;
+  /** When someone (usually an LLM) asked the user to send it. Any change of content clears it. */
+  sendRequestedAt?: Date | null;
 }
 
 /** A tracked conversation (SPEC §6). */

@@ -109,6 +109,7 @@ code { display: block; background: var(--bg); border-radius: 8px; padding: 12px;
 .detail { flex: 2 1 420px; min-width: 0; padding: 22px 24px; display: flex; flex-direction: column; gap: 16px; overflow-wrap: anywhere; }
 .detail h2 { font-size: 21px; }
 .body { font-size: 15px; line-height: 1.65; white-space: pre-wrap; max-width: 680px; }
+.body.review { border-top: 1px solid var(--muted); padding-top: 8px; }
 
 /* Mail client: mailboxes, messages, message. Each pane scrolls on its own. */
 .shell:has(.mail) { height: 100vh; }

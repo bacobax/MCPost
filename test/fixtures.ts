@@ -43,7 +43,9 @@ export const ROUTES: Array<[method: string, url: string, spec: string, guard: Gu
   ['GET', '/drafts/0123456789abcdef01234567', '§5', 'apiToken'],
   ['PATCH', '/drafts/0123456789abcdef01234567', '§5', 'apiToken'],
   ['DELETE', '/drafts/0123456789abcdef01234567', '§5', 'apiToken'],
-  ['POST', '/drafts/0123456789abcdef01234567/send', '§5', 'apiToken'],
+  ['POST', '/drafts/0123456789abcdef01234567/send-request', '§5', 'apiToken'],
+  ['DELETE', '/drafts/0123456789abcdef01234567/send-request', '§5', 'apiToken'],
+  ['POST', '/me/drafts/0123456789abcdef01234567/send', '§5', 'session'],
   // threads — §6
   ['GET', '/threads', '§6.5', 'apiToken'],
   ['POST', '/threads', '§6.2', 'apiToken'],

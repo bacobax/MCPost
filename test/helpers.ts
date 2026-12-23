@@ -84,6 +84,20 @@ export async function seedApiToken(
 
 export const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
+/** A user who has really registered and logged in, for what only a session may do (/me/*). */
+export async function loginUser(app: FastifyInstance, username: string): Promise<{ userId: ObjectId; session: { authorization: string } }> {
+  const post = async (url: string, payload: object, headers: Record<string, string> = {}) => {
+    const res = await app.inject({ method: 'POST', url, payload, headers });
+    if (res.statusCode >= 300) throw new Error(`${url}: ${res.statusCode} ${res.body}`);
+    return res.json();
+  };
+  const invite = await post('/admin/invites', {}, bearer(app.config.adminToken));
+  const login = { username, password: 'correct horse battery' };
+  const user = await post('/auth/register', { ...login, inviteCode: invite.code });
+  const session = await post('/auth/login', login);
+  return { userId: new ObjectId(user.id as string), session: bearer(session.accessToken) };
+}
+
 /** Drops the app's test database, then closes the app. */
 export async function closeTestApp(app: FastifyInstance): Promise<void> {
   await app.mongo.db.dropDatabase().catch(() => {});

@@ -33,6 +33,8 @@ export const draftPatchFields = {
   subject: subject.optional(),
   text: text.optional(),
 };
+/** The revision of a draft, as its view gives it. */
+export const draftRev = z.number().int().min(0);
 
 export const withinRecipients = (b: { to?: string[] | undefined; cc?: string[] | undefined; bcc?: string[] | undefined }) =>
   (b.to?.length ?? 0) + (b.cc?.length ?? 0) + (b.bcc?.length ?? 0) <= MAX_RECIPIENTS;

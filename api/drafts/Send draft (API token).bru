@@ -1,0 +1,33 @@
+meta {
+  name: Send draft (API token)
+  type: http
+  seq: 9
+}
+
+post {
+  url: {{baseUrl}}/me/drafts/000000000000000000000001/send
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{apiToken}}
+}
+
+body:json {
+  {
+    "rev": 0
+  }
+}
+
+tests {
+  test("returns 401: no API token can send", function () {
+    expect(res.getStatus()).to.equal(401);
+  });
+}
+
+docs {
+  POST /me/drafts/:id/send — SPEC §1.4, §5
+
+  Even a token with every scope can't send.
+}

@@ -1,0 +1,44 @@
+meta {
+  name: Send draft
+  type: http
+  seq: 8
+}
+
+post {
+  url: {{baseUrl}}/me/drafts/{{draftId}}/send
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "rev": {{draftRev}}
+  }
+}
+
+script:pre-request {
+  // This REALLY SENDS the draft from your mailbox. It only runs when you say so: set confirmSend to "yes"
+  // and draftId / draftRev to a draft you have read, in your own (git-ignored) Bruno environment.
+  if (bru.getEnvVar("confirmSend") !== "yes" || !/^[a-f0-9]{24}$/.test(bru.getEnvVar("sendDraftId") || "")) {
+    bru.runner.skipRequest();
+  } else {
+    bru.setVar("draftId", bru.getEnvVar("sendDraftId"));
+    bru.setVar("draftRev", bru.getEnvVar("sendDraftRev") || 0);
+  }
+}
+
+tests {
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("is sent", function () {
+    expect(res.getBody().status).to.equal("sent");
+  });
+}
+
+docs {
+  POST /me/drafts/:id/send — SPEC §5
+
+  Session only: this is the user's approval. Manual and skipped unless `confirmSend` is "yes" and `sendDraftId`
+  is set: it sends a real email.
+}

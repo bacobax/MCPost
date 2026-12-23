@@ -14,6 +14,7 @@ import {
   listDrafts,
   markDraftSent,
   releaseSendClaim,
+  setSendRequest,
   updateDraftContent,
   type DraftContent,
 } from '../repositories/drafts.js';
@@ -22,7 +23,8 @@ import type { MailWriter } from './mail-writer.js';
 import type { MailboxService } from './mailboxes.js';
 
 /**
- * Drafts — SPEC §5. LLMs can only draft: `send` is REST only (no MCP tool calls it).
+ * Drafts — SPEC §5. LLMs can only draft and ask: `send` needs the user's own login session
+ * (POST /me/drafts/:id/send). No API token and no MCP tool reaches it.
  * Order of writes: the provider first, then the database, so a provider failure leaves nothing behind
  * and a database failure leaves at most a copy the user can delete in webmail.
  */
@@ -40,6 +42,10 @@ export interface DraftView {
   savedToProvider: boolean;
   status: 'draft' | 'sent';
   updatedAt: string;
+  /** Names this exact content: sending and editing can require it. */
+  rev: number;
+  /** Set while the draft waits for the user to send it. */
+  sendRequestedAt: string | null;
   /** The draft as ready-to-copy text: headers plus body. */
   rendered: string;
 }
@@ -53,13 +59,20 @@ export interface DraftService {
   create(userId: ObjectId, mailboxId: ObjectId, input: CreateDraftInput): Promise<DraftView>;
   list(userId: ObjectId, filter: { mailboxId?: ObjectId | undefined; status?: 'draft' | 'sent' | undefined }): Promise<DraftView[]>;
   get(userId: ObjectId, id: ObjectId): Promise<DraftView>;
-  update(userId: ObjectId, id: ObjectId, patch: { [K in keyof DraftContent]?: DraftContent[K] | undefined }): Promise<DraftView>;
+  /** `rev`, when given, must be the current one: else 409 draft_changed. */
+  update(userId: ObjectId, id: ObjectId, patch: { [K in keyof DraftContent]?: DraftContent[K] | undefined } & { rev?: number | undefined }): Promise<DraftView>;
   remove(userId: ObjectId, id: ObjectId): Promise<void>;
-  send(userId: ObjectId, id: ObjectId): Promise<{ id: string; status: 'sent'; messageId: string }>;
+  /** Asks the user to send it. Sends nothing. */
+  requestSend(userId: ObjectId, id: ObjectId): Promise<DraftView>;
+  cancelSendRequest(userId: ObjectId, id: ObjectId): Promise<DraftView>;
+  /** Only for the user's own session. `rev` is the revision the user read. */
+  send(userId: ObjectId, id: ObjectId, rev: number): Promise<{ id: string; status: 'sent'; messageId: string }>;
 }
 
 const notFound = () => new AppError(404, 'not_found', 'Draft not found');
 const notEditable = () => new AppError(409, 'draft_not_editable', 'This draft was already sent or is being sent');
+const changed = () => new AppError(409, 'draft_changed', 'This draft changed since you read it: check it again');
+const notSendable = () => new AppError(409, 'draft_not_sendable', 'This draft was already sent or is being sent');
 
 export function createDraftService(
   db: Db,
@@ -89,6 +102,8 @@ export function createDraftService(
       savedToProvider: d.providerCopy !== null,
       status: d.status === 'sent' ? 'sent' : 'draft',
       updatedAt: d.updatedAt.toISOString(),
+      rev: d.rev ?? 0,
+      sendRequestedAt: d.sendRequestedAt?.toISOString() ?? null,
       rendered: (await renderDraft(renderInput(d, from, d.updatedAt))).toString('utf8'),
     };
   }
@@ -133,6 +148,8 @@ export function createDraftService(
         sentAt: null,
         createdAt: now,
         updatedAt: now,
+        rev: 0,
+        sendRequestedAt: null,
       };
 
       if (input.saveToProvider) {
@@ -178,6 +195,8 @@ export function createDraftService(
     async update(userId, id, patch) {
       const { doc, access } = await load(userId, id);
       if (doc.status !== 'draft') throw notEditable();
+      const rev = doc.rev ?? 0;
+      if (patch.rev !== undefined && patch.rev !== rev) throw changed();
       const next: DraftDoc = {
         ...doc,
         to: patch.to ?? doc.to,
@@ -186,6 +205,8 @@ export function createDraftService(
         subject: patch.subject ?? doc.subject,
         text: patch.text ?? doc.text,
         updatedAt: new Date(),
+        rev: rev + 1,
+        sendRequestedAt: null,
       };
       // The limit is on the draft that results, not on the fields of this edit.
       if ((patch.to || patch.cc || patch.bcc) && !withinRecipients(next)) {
@@ -197,9 +218,9 @@ export function createDraftService(
       const copy = doc.providerCopy
         ? await writer.saveDraft(access, await renderDraft(renderInput(next, access.address, next.updatedAt)), doc.providerCopy)
         : null;
-      if (!(await updateDraftContent(db, userId, id, content, copy, next.updatedAt))) {
+      if (!(await updateDraftContent(db, userId, id, content, copy, rev, next.updatedAt))) {
         if (copy) await writer.removeDraft(access, copy).catch(() => {});
-        throw notEditable();
+        throw (await findDraft(db, userId, id))?.status === 'draft' ? changed() : notEditable();
       }
       return view({ ...next, providerCopy: copy }, access.address);
     },
@@ -217,12 +238,28 @@ export function createDraftService(
       }
     },
 
-    async send(userId, id) {
+    async requestSend(userId, id) {
+      const { access } = await load(userId, id);
+      const doc = await setSendRequest(db, userId, id, new Date());
+      if (!doc) throw notSendable();
+      log.info({ userId: userId.toHexString(), draftId: id.toHexString() }, 'send requested');
+      return view(doc, access.address);
+    },
+
+    async cancelSendRequest(userId, id) {
+      const { access } = await load(userId, id);
+      const doc = await setSendRequest(db, userId, id, null);
+      if (!doc) throw notSendable();
+      return view(doc, access.address);
+    },
+
+    async send(userId, id, rev) {
       const now = new Date();
-      const claimed = await claimDraftForSend(db, userId, id, now);
+      const claimed = await claimDraftForSend(db, userId, id, rev, now);
       if (!claimed) {
-        if (!(await findDraft(db, userId, id))) throw notFound();
-        throw new AppError(409, 'draft_not_sendable', 'This draft was already sent or is being sent');
+        const current = await findDraft(db, userId, id);
+        if (!current) throw notFound();
+        throw current.status === 'draft' && (current.rev ?? 0) !== rev ? changed() : notSendable();
       }
       try {
         const access = await accessFor(userId, claimed.mailboxId);
