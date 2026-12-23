@@ -35,10 +35,19 @@ export interface MessageSummary extends MessageHead {
 }
 
 export interface Attachment {
+  /** Its place in the message's attachment list: how it is asked for. */
+  index: number;
   filename: string | null;
   contentType: string;
   size: number;
 }
+
+/** An attachment with its bytes; `data` is null when it is too large to hand over. */
+export interface AttachmentFile extends Attachment {
+  data: Buffer | null;
+}
+
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
 export interface MessageFull extends MessageHead {
   /** Where the sender asks replies to go; empty = to the sender. */
@@ -99,6 +108,8 @@ export interface MailReader {
   get(access: MailAccess, opts: { folder: string; uid: number; markSeen: boolean }): Promise<MessageFull | null>;
   /** Several messages over one login, in the order asked for. Never marks one read. */
   getMany(access: MailAccess, refs: MessageRef[]): Promise<ReadOutcome[]>;
+  /** The attachments of one message with their bytes, or only the one asked for. null = no such message. */
+  files(access: MailAccess, ref: MessageRef, only?: number): Promise<AttachmentFile[] | null>;
 }
 
 /** Up to this size a message is downloaded whole; above it only the headers and the text parts. */
@@ -156,7 +167,7 @@ export async function parseMessage(source: Buffer, base: Pick<MessageHead, 'fold
     references: refs,
     // mailparser converts HTML-only mail to text.
     text: (p.text ?? '').slice(0, MAX_TEXT_CHARS),
-    attachments: p.attachments.map((a) => ({ filename: a.filename ?? null, contentType: a.contentType, size: a.size })),
+    attachments: p.attachments.map((a, index) => ({ index, filename: a.filename ?? null, contentType: a.contentType, size: a.size })),
   };
 }
 
@@ -275,11 +286,7 @@ async function readLarge(client: ImapFlow, base: MessageRef & { seen: boolean })
   if (!meta || !meta.headers || !meta.bodyStructure) return null;
   const message = await parseMessage(meta.headers, base);
 
-  const parts = leaves(meta.bodyStructure);
-  const inline = (type: string) => parts.filter((p) => p.type === type && p.disposition !== 'attachment');
-  const plain = inline('text/plain');
-  const html = inline('text/html');
-  const chosen = plain.length > 0 ? plain : html;
+  const { chosen } = bodyParts(leaves(meta.bodyStructure));
   // A single-part message has no part number; its body is part 1.
   const number = (p: MessageStructureObject) => p.part ?? '1';
 
@@ -296,16 +303,77 @@ async function readLarge(client: ImapFlow, base: MessageRef & { seen: boolean })
     }
   }
 
-  const isBody = new Set([...chosen, ...html]);
-  const attachments = parts
-    .filter((p) => !isBody.has(p))
-    .map((p) => ({
-      filename: p.dispositionParameters?.['filename'] ?? p.parameters?.['name'] ?? null,
-      contentType: p.type,
-      // The server gives the encoded size. Base64 lines carry 57 bytes in every 78.
-      size: p.encoding?.toLowerCase() === 'base64' ? Math.floor(((p.size ?? 0) * 57) / 78) : (p.size ?? 0),
-    }));
+  const attachments = attachmentParts(meta.bodyStructure).map((p, index) => describePart(p, index));
   return { ...message, text: text.slice(0, MAX_TEXT_CHARS), attachments };
+}
+
+/** The text parts that are the body of a message: the plain ones, else the HTML ones. */
+function bodyParts(parts: MessageStructureObject[]) {
+  const inline = (type: string) => parts.filter((p) => p.type === type && p.disposition !== 'attachment');
+  const plain = inline('text/plain');
+  const html = inline('text/html');
+  return { chosen: plain.length > 0 ? plain : html, html };
+}
+
+/** The other leaf parts, in the order the attachment list of a large message has them. */
+function attachmentParts(structure: MessageStructureObject): MessageStructureObject[] {
+  const parts = leaves(structure);
+  const { chosen, html } = bodyParts(parts);
+  const isBody = new Set([...chosen, ...html]);
+  return parts.filter((p) => !isBody.has(p));
+}
+
+const describePart = (p: MessageStructureObject, index: number): Attachment => ({
+  index,
+  filename: p.dispositionParameters?.['filename'] ?? p.parameters?.['name'] ?? null,
+  contentType: p.type,
+  // The server gives the encoded size. Base64 lines carry 57 bytes in every 78.
+  size: p.encoding?.toLowerCase() === 'base64' ? Math.floor(((p.size ?? 0) * 57) / 78) : (p.size ?? 0),
+});
+
+async function decodeBytes(node: MessageStructureObject, body: Buffer): Promise<Buffer> {
+  const head =
+    'Content-Type: application/octet-stream\r\nContent-Disposition: attachment\r\n' +
+    `Content-Transfer-Encoding: ${token(node.encoding, '7bit')}\r\n\r\n`;
+  return (await simpleParser(Buffer.concat([Buffer.from(head), body]))).attachments[0]?.content ?? Buffer.alloc(0);
+}
+
+/** See MailReader.files. The list is the one reading the message gives, so an index means the same file. */
+async function readFiles(client: ImapFlow, uid: number, only: number | undefined): Promise<AttachmentFile[] | null> {
+  const head = await client.fetchOne(String(uid), { uid: true, size: true }, { uid: true });
+  if (!head) return null;
+  const wanted = (index: number) => only === undefined || index === only;
+
+  if ((head.size ?? 0) <= MAX_SOURCE_BYTES) {
+    const full = await client.fetchOne(String(uid), { uid: true, source: true }, { uid: true });
+    if (!full || !full.source) return null;
+    const parsed = await simpleParser(full.source);
+    return parsed.attachments
+      .map((a, index) => ({ index, filename: a.filename ?? null, contentType: a.contentType, size: a.size, data: a.size <= MAX_ATTACHMENT_BYTES ? a.content : null }))
+      .filter((a) => wanted(a.index));
+  }
+
+  const meta = await client.fetchOne(String(uid), { uid: true, bodyStructure: true }, { uid: true });
+  if (!meta || !meta.bodyStructure) return null;
+  const out: AttachmentFile[] = [];
+  let total = 0;
+  for (const [index, part] of attachmentParts(meta.bodyStructure).entries()) {
+    if (!wanted(index)) continue;
+    const described = describePart(part, index);
+    let data: Buffer | null = null;
+    // Bounded per file and in all, so one message can't fill the memory.
+    if (described.size <= MAX_ATTACHMENT_BYTES && total + described.size <= 2 * MAX_ATTACHMENT_BYTES) {
+      const number = part.part ?? '1';
+      const fetched = await client.fetchOne(String(uid), { uid: true, bodyParts: [{ key: number }] }, { uid: true });
+      const body = fetched ? fetched.bodyParts?.get(number) : undefined;
+      if (body) {
+        data = await decodeBytes(part, body);
+        total += data.length;
+      }
+    }
+    out.push({ ...described, size: data?.length ?? described.size, data });
+  }
+  return out;
 }
 
 /** One message of the open folder; null if there is no such uid. */
@@ -461,6 +529,8 @@ export const imapMailReader: MailReader = {
       const refs = Array.isArray(parsed.references) ? parsed.references : parsed.references ? [parsed.references] : [];
       return { references: refs };
     }),
+
+  files: (access, { folder, uid }, only) => withClient(access, folder, true, (client) => readFiles(client, uid, only)),
 
   get: (access, { folder, uid, markSeen }) => withClient(access, folder, !markSeen, (client) => readOne(client, folder, uid, markSeen)),
 

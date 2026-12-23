@@ -21,7 +21,7 @@ export interface Summary {
 export interface Message extends Summary {
   to: string[];
   text: string;
-  attachments: { filename: string | null; contentType: string; size: number }[];
+  attachments: { index: number; filename: string | null; contentType: string; size: number }[];
 }
 
 export interface ThreadSummary {
@@ -56,6 +56,7 @@ export interface Draft {
   sendRequestedAt: string | null;
   /** A reply going to a Reply-To address other than the sender's. */
   replyToDiffers: boolean;
+  attachments: { id: string; filename: string; contentType: string; size: number }[];
   rendered: string;
 }
 

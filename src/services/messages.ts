@@ -1,4 +1,5 @@
 import type { ObjectId } from 'mongodb';
+import { safeName, safeType, type NewFile } from '../lib/files.js';
 import { toObjectId } from '../lib/ids.js';
 import { AppError } from '../lib/errors.js';
 import { getProvider } from '../providers/index.js';
@@ -42,6 +43,8 @@ export interface MessageService {
   }>;
   list(userId: ObjectId, mailboxId: ObjectId, opts: { folder: string; limit: number; unread: boolean }): Promise<MessageWithMailbox[]>;
   get(userId: ObjectId, mailboxId: ObjectId, opts: { folder: string; uid: number; markSeen: boolean }): Promise<FullMessageWithMailbox>;
+  /** One attachment of a message with its bytes. 413 when it is too large to hand over. */
+  file(userId: ObjectId, mailboxId: ObjectId, ref: { folder: string; uid: number; index: number }): Promise<NewFile>;
   /** The newest message of INBOX in full; 404 if it is empty. */
   latest(userId: ObjectId, mailboxId: ObjectId): Promise<FullMessageWithMailbox>;
 }
@@ -173,6 +176,14 @@ export function createMessageService(mailboxes: MailboxService, reader: MailRead
       const msg = await reader.get(access, opts);
       if (!msg) throw new AppError(404, 'not_found', 'Message not found');
       return tag(mailboxId, msg);
+    },
+
+    async file(userId, mailboxId, { folder, uid, index }) {
+      const access = await accessFor(userId, mailboxId);
+      const found = (await reader.files(access, { folder, uid }, index))?.[0];
+      if (!found) throw new AppError(404, 'not_found', 'Attachment not found');
+      if (!found.data) throw new AppError(413, 'attachment_too_large', 'This attachment is over 10 MB: open it in webmail');
+      return { filename: safeName(found.filename), contentType: safeType(found.contentType), data: found.data };
     },
 
     async latest(userId, mailboxId) {

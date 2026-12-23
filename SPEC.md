@@ -129,7 +129,7 @@ A browser front end (`web/`, React, built with Vite) served by the same process 
 
 - **Tokens.** The refresh token stays in the `HttpOnly` cookie (§1.3). The access token is kept in memory.
 - **Mail routes** need an API token (§1.4), so after sign-in the app creates one for the tab: name `Web app`, every scope, expiring after 12 hours. The value is kept in memory only; the browser stores its id, to rotate it after a reload. Sign-out revokes the web tokens of that browser **before** `/auth/logout`, because `/me` refuses afterwards.
-- **Sending** uses the session, not that token (§5). Drafts an assistant has asked to send come first in the Drafts screen. Before anything is sent the app shows the sending address, every recipient including Bcc, the subject and the whole text, and sends the revision that was shown.
+- **Sending** uses the session, not that token (§5). Drafts an assistant has asked to send come first in the Drafts screen. Before anything is sent the app shows the sending address, every recipient including Bcc, the subject, the whole text and the attached files, and sends the revision that was shown.
 - **Admin screen** (`/app/#/admin`): the admin token is typed in, kept in memory only and forgotten on reload. It needs `ADMIN_ROUTES_ENABLED`.
 - **Inbox** works like a desktop mail client: a list of mailboxes, the messages grouped by mailbox address, and the open message. It loads the newest 30 messages of each mailbox separately, so a busy or failing mailbox doesn't hide another. The filter box searches only what is loaded. Only INBOX is shown.
 - **Admin screen** lists users and invites with status filters and optional grouping, shows one user's mailboxes and tokens (§1.5), and can delete both for good (§1.2). Deleting a user asks for the username.
@@ -192,7 +192,7 @@ Special folders such as Drafts and Sent are found through **IMAP SPECIAL-USE** (
 | `GET /mailboxes/:id/folders` | The folders that hold messages: `{ items: [{ path, name, specialUse }] }` |
 
 - Reading does **not** mark a message as seen, unless the request sets `markSeen=true`.
-- Bodies are parsed to plain text, with HTML converted to text (cut at 200,000 characters). Attachments are listed by name, type and size only in v1. A message over 10 MB is not downloaded whole: only its headers and text parts are read (1 MB per part), and attachments are described from the server's structure, so their size is approximate.
+- Bodies are parsed to plain text, with HTML converted to text (cut at 200,000 characters). Attachments are listed by `index`, name, type and size; their content is fetched one at a time (§4.4). A message over 10 MB is not downloaded whole: only its headers and text parts are read (1 MB per part), and attachments are described from the server's structure, so their size is approximate.
 - A message in a list or a search result has a `preview`: up to 200 characters from the start of its text, without quoted lines. It is empty when the start of the body holds no text.
 - A uid means something only together with its mailbox and folder.
 - Scope `mail:read`. `limit` is 1 to 100 (default 20), `folder` defaults to `INBOX`, a bad value is `400`. Every message carries its `mailboxId`.
@@ -224,6 +224,9 @@ Special folders such as Drafts and Sent are found through **IMAP SPECIAL-USE** (
 - `{ items: [{ …, newFolder, newUid }], errors: [{ mailboxId, folder, uid, error }] }` (`not_found`, `folder_not_found`, `refused`). `newUid` is null when the server does not report it. With one mailbox its error is the answer; with several, it is reported per message. A mailbox that is not the caller's is `404` and nothing is changed anywhere.
 
 ---
+
+### 4.4 Attachments of an email
+`GET /mailboxes/:id/messages/:uid/attachments/:index?folder=`, scope `mail:read`, same rate limit. The bytes always come as a download (`Content-Disposition: attachment`, `nosniff`, a sandbox CSP): they are whatever a sender put there. Over 10 MB → `413 attachment_too_large`. In a message over 10 MB only the part asked for is fetched.
 
 ## 5. Drafts
 
@@ -263,12 +266,27 @@ Details (scope `drafts:write` for everything but sending):
 - Another user's draft or mailbox is `404`, and no provider is contacted.
 
 ### 5.1 Reply and forward
-`POST /mailboxes/:id/messages/:uid/reply` with `{ folder?, text, all?, saveToProvider? }` and `…/forward` with `{ folder?, to, cc?, bcc?, text?, saveToProvider? }` write a draft from one message. They need `drafts:write` **and** `mail:read` (the draft quotes the message), count against the read limit (§4), and send nothing.
+`POST /mailboxes/:id/messages/:uid/reply` with `{ folder?, text, all?, saveToProvider? }` and `…/forward` with `{ folder?, to, cc?, bcc?, text?, saveToProvider?, includeAttachments? }` write a draft from one message. They need `drafts:write` **and** `mail:read` (the draft quotes the message), count against the read limit (§4), and send nothing.
 - **Reply:** to the Reply-To, else From; `all` adds the other To and Cc in Cc. The mailbox's own address is left out. A reply to one's own sent message goes to its recipients. Addresses that are not plain `user@host` are left out and returned in `skippedAddresses`; with nobody left, `422 no_reply_address`; more than 50, `400`.
 - When Reply-To gives an address that is not the sender's, the draft has `replyToDiffers: true` and the app warns before sending: anyone can set that header.
 - Subject gets `Re: ` or `Fwd: ` once; the original is quoted below the text (`>` lines, or a forwarded header block), cut to the 200,000-character limit. In-Reply-To and References come from the original itself.
-- **Forward:** its attached files are not copied; `attachmentsOmitted` says how many there were.
+- **Forward:** its attached files are copied onto the draft, as many as fit (§5.2); `includeAttachments: false` leaves them out. `attachmentsOmitted` says how many are not there.
 - Subject and addresses taken from the email are checked like typed ones; header text is kept to one line.
+
+---
+
+### 5.2 Attachments on a draft
+| Method and path | Does | Scope |
+|---|---|---|
+| `POST /drafts/:id/attachments` | Upload `{ filename, contentType?, contentBase64, rev? }` | `drafts:write` |
+| `POST /drafts/:id/attachments/from-message` | Copy `{ mailboxId, folder, uid, index, rev? }` from an email | `drafts:write` and `mail:read` |
+| `GET /drafts/:id/attachments/:attachmentId` | Download | `drafts:write` |
+| `DELETE /drafts/:id/attachments/:attachmentId?rev=` | Remove | `drafts:write` |
+
+- At most 20 files and 10 MB per draft (`413 attachments_too_large`). Uploads and copies share the read rate limit. A host may cap a request body lower (Vercel: 4.5 MB, so about 3 MB of file per upload).
+- The bytes are copied when attached, so what the user approves is what is sent. Adding or removing a file raises `rev` and withdraws a send request, like any edit. The web app lists every file's name, type and size before sending, and lets the user download it.
+- A file name is one line without a path; names and types taken from mail are cleaned before use.
+- The bytes are kept apart from the draft (`draftFiles`) and go when the draft is sent or deleted, and with its mailbox or user. A copy in the provider's `\Drafts` includes them; `rendered` doesn't.
 
 ---
 
@@ -348,6 +366,9 @@ Later: a pluggable `Notifier` interface, a channel per user (webhook, email, ntf
 | `create_draft`, `update_draft`, `list_drafts`, `delete_draft` | `drafts:write` |
 | `request_send`, `cancel_send_request` | `drafts:write` |
 | `draft_reply`, `draft_forward` (§5.1) | `drafts:write` and `mail:read` |
+| `get_attachment` (§4.4) | `mail:read` |
+| `attach_file` (a text file), `remove_attachment` (§5.2) | `drafts:write` |
+| `attach_from_email` (§5.2) | `drafts:write` and `mail:read` |
 | `mark_messages`, `archive_messages`, `move_messages`, `trash_messages` (§4.3) | `mail:organize` |
 | `track_thread`, `untrack_thread` | `threads:write` |
 | `list_threads`, `get_thread` | `threads:read` |
@@ -357,6 +378,7 @@ No send tool, no mailbox registration, no token or admin tools. `request_send` o
 - A token is offered only the tools its scopes allow, and each call checks the scope again.
 - Inputs are checked like the REST ones (the same draft and tracking rules). `track_thread` counts against the same per-user limit as `POST /threads`.
 - Tool errors are results with `isError`; internal details are never included. Errors from MCPost are `{ error, message }`; invalid arguments and unknown (or not allowed) tools get the SDK's own text.
+- `get_attachment` returns text files as text (cut at 20,000 characters) and PNG, JPEG, GIF and WebP up to 3 MB as images; other types, PDF included, answer `not_readable_here`. Name and content are email content; an image can't sit between markers, so a line before it says what it is. A file is attached by naming it, so its bytes don't pass through the model.
 - `get_message` never marks a message read. There is no tool to pause a thread or mark it read.
 - Results are bounded: a message text is cut at 20,000 characters and all texts of one result at 200,000 (`truncated: true`); `list_drafts` returns `limit` drafts (default 20, max 100) without `rendered`, `list_threads` `limit` threads (default 50), `get_thread` the newest `limit` messages (default 30), and each says the `total`.
 
@@ -409,7 +431,8 @@ The server refuses to start if the database can't be reached within `MONGODB_TIM
 | `sessions` | One document per refresh token: `_id, userId, familyId, refreshHash (unique), createdAt, expiresAt (TTL), rotatedAt, revokedAt`. Expired ones are deleted by MongoDB. |
 | `apiTokens` | `_id, userId, name, tokenHash (unique), prefix, scopes[], createdAt, expiresAt, lastUsedAt, revokedAt`. Revoked tokens are kept (they show in the list with `revokedAt`). |
 | `mailboxes` | `_id, userId, provider, address, credEnc, label, createdAt` |
-| `drafts` | `_id, userId, mailboxId, to, cc, bcc, subject, text, messageId, inReplyTo, references, providerCopy?, status (draft/sending/sent), rev, sendRequestedAt, createdAt, updatedAt` |
+| `drafts` | `_id, userId, mailboxId, to, cc, bcc, subject, text, messageId, inReplyTo, references, providerCopy?, status (draft/sending/sent), rev, sendRequestedAt, attachments[], createdAt, updatedAt` |
+| `draftFiles` | `_id, userId, mailboxId, draftId, data` (the bytes of one attachment) |
 | `threads` | `_id, userId, mailboxId, subject, participants[], gmThreadId?, knownMessageIds[], status (active/paused), unread, messageCount, lastActivityAt, createdAt, updatedAt, resumeFrom?` |
 | `threadMessages` | `_id, threadId, userId, mailboxId, messageId, inReplyTo, references[], from, to, cc, date, subject, text, folder, uid` |
 | `watchState` | `_id, userId, mailboxId, folder, uidValidity, lastUid, rev, scannedAt` |
@@ -453,5 +476,5 @@ Because the watcher holds IMAP IDLE connections open, the server **must run all 
 - Outside notifications for thread activity (§7)
 - Sending without the user: from MCP, from an API token, or on a standing permission
 - OAuth2 login with Google
-- Downloading attachments, and attachments on drafts
-- In the web app: searching, deleting or archiving mail, paging, and downloading attachments
+- Reading the text of PDF and Office attachments over MCP, and attachments over 10 MB
+- In the web app: searching, deleting or archiving mail, and paging

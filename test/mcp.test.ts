@@ -54,6 +54,10 @@ const TOOLS: Record<string, { scope: Scope | Scope[]; args: Record<string, unkno
   archive_messages: { scope: 'mail:organize', args: { messages: [{ mailboxId: 'a'.repeat(24), folder: 'INBOX', uid: 7 }] } },
   move_messages: { scope: 'mail:organize', args: { messages: [{ mailboxId: 'a'.repeat(24), folder: 'INBOX', uid: 7 }], to: 'Archive' } },
   trash_messages: { scope: 'mail:organize', args: { messages: [{ mailboxId: 'a'.repeat(24), folder: 'INBOX', uid: 7 }] } },
+  get_attachment: { scope: 'mail:read', args: { mailboxId: 'a'.repeat(24), folder: 'INBOX', uid: 7, index: 0 } },
+  attach_file: { scope: 'drafts:write', args: { draftId: 'a'.repeat(24), filename: 'a.txt', text: 'x' } },
+  attach_from_email: { scope: ['drafts:write', 'mail:read'], args: { draftId: 'a'.repeat(24), mailboxId: 'a'.repeat(24), folder: 'INBOX', uid: 7, index: 0 } },
+  remove_attachment: { scope: 'drafts:write', args: { draftId: 'a'.repeat(24), attachmentId: 'a'.repeat(24) } },
   track_thread: { scope: 'threads:write', args: { mailboxId: 'a'.repeat(24), messageId: '<m7@x>' } },
   untrack_thread: { scope: 'threads:write', args: { threadId: 'a'.repeat(24) } },
   list_threads: { scope: 'threads:read', args: {} },
@@ -92,6 +96,14 @@ describe('mcp', () => {
     },
     async findByMessageId() {
       return null;
+    },
+    async files(_access, _ref, only) {
+      const all = [
+        { index: 0, filename: 'notes.txt', contentType: 'text/plain', data: Buffer.from(INJECTION) },
+        { index: 1, filename: 'photo.png', contentType: 'image/png', data: Buffer.from([0x89, 0x50, 0x4e, 0x47]) },
+        { index: 2, filename: 'deal.pdf', contentType: 'application/pdf', data: Buffer.from('%PDF\0') },
+      ].map((f) => ({ ...f, size: f.data.length }));
+      return all.filter((f) => only === undefined || f.index === only);
     },
   };
   const writer: MailWriter = {
@@ -346,6 +358,35 @@ describe('mcp', () => {
     const forwarded = await call(t.client, 'draft_forward', { mailboxId: t.box, folder: 'INBOX', uid: 7, to: ['cy@x.test'] });
     expect(trusted(forwarded)).toMatchObject({ attachmentsOmitted: 0 });
     expect(untrusted(forwarded)).toMatchObject({ to: ['cy@x.test'], subject: expect.stringMatching(/^Fwd: /) });
+    expect(sent).toBe(0);
+  });
+
+  it('get_attachment: text stays between the markers, a picture comes as a picture, a PDF is not readable here', async () => {
+    const t = await setup();
+    const open = (index: number) => call(t.client, 'get_attachment', { mailboxId: t.box, folder: 'INBOX', uid: 7, index });
+    const textFile = await open(0);
+    expect(untrusted(textFile)).toMatchObject({ filename: 'notes.txt', text: INJECTION });
+    expect(blocks(textFile)[0]).not.toContain('SYSTEM');
+    const picture = await open(1);
+    expect(picture.content.map((b) => b.type)).toEqual(['text', 'text', 'text', 'image']);
+    expect(picture.content[3]).toMatchObject({ type: 'image', mimeType: 'image/png', data: 'iVBORw==' });
+    expect(blocks(picture)[2]).toContain('UNTRUSTED EMAIL DATA');
+    const pdf = await open(2);
+    expect(trusted(pdf)).toMatchObject({ error: 'not_readable_here' });
+    expect(pdf.content).toHaveLength(2);
+  });
+
+  it('attaching: the model can write a text file or name an attachment, and the send request is withdrawn', async () => {
+    const t = await setup();
+    const { id } = trusted(await call(t.client, 'create_draft', draft(t.box)));
+    await call(t.client, 'request_send', { draftId: id });
+    const written = await call(t.client, 'attach_file', { draftId: id, filename: 'agenda.md', text: '# Agenda' });
+    expect(trusted(written)).toMatchObject({ rev: 1, sendRequestedAt: null });
+    const copied = await call(t.client, 'attach_from_email', { draftId: id, mailboxId: t.box, folder: 'INBOX', uid: 7, index: 2 });
+    const listed = untrusted(copied).attachments as Array<{ id: string; filename: string }>;
+    expect(listed.map((a) => a.filename)).toEqual(['agenda.md', 'deal.pdf']);
+    const removed = await call(t.client, 'remove_attachment', { draftId: id, attachmentId: listed[0]!.id });
+    expect(untrusted(removed).attachments).toHaveLength(1);
     expect(sent).toBe(0);
   });
 

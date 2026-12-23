@@ -1,0 +1,32 @@
+meta {
+  name: Download an attachment
+  type: http
+  seq: 21
+}
+
+get {
+  url: {{baseUrl}}/mailboxes/{{mailboxId}}/messages/{{attachmentUid}}/attachments/0?folder=INBOX
+  body: none
+  auth: inherit
+}
+
+script:pre-request {
+  // Needs a real email with an attachment: set attachmentUid in your own (git-ignored) Bruno environment.
+  if (!bru.getEnvVar("attachmentUid") || !/^[a-f0-9]{24}$/.test(bru.getVar("mailboxId") || "")) {
+    bru.runner.skipRequest();
+  } else {
+    bru.setVar("attachmentUid", bru.getEnvVar("attachmentUid"));
+  }
+}
+
+tests {
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+}
+
+docs {
+  GET /mailboxes/:id/messages/:uid/attachments/:index — SPEC §4.4
+
+  Scope mail:read.
+}

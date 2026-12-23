@@ -151,6 +151,26 @@ export async function mail<T>(method: string, url: string, body?: unknown): Prom
   }
 }
 
+/** Saves a file from a mail route. The token goes in a header, so a plain link would not do. */
+export async function download(url: string, filename: string): Promise<void> {
+  const get = async (token: string) => fetch(url, { headers: { authorization: `Bearer ${token}` } });
+  const used = webToken(true);
+  let res = await get(await used);
+  if (res.status === 401) {
+    if (apiToken === used) apiToken = null;
+    res = await get(await webToken(false));
+  }
+  if (!res.ok) {
+    const data = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
+    throw new ApiError(res.status, data?.error ?? 'error', data?.message ?? `Request failed (${res.status})`);
+  }
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(await res.blob());
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+}
+
 // --- sign out ---------------------------------------------------------------------------------
 
 function forget(): void {

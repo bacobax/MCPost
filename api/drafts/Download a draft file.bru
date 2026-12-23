@@ -1,0 +1,27 @@
+meta {
+  name: Download a draft file
+  type: http
+  seq: 15
+}
+
+get {
+  url: {{baseUrl}}/drafts/{{draftId}}/attachments/{{attachmentId}}
+  body: none
+  auth: inherit
+}
+
+script:pre-request {
+  if (!bru.getVar("attachmentId")) {
+    bru.runner.skipRequest();
+  }
+}
+
+tests {
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+}
+
+docs {
+  GET /drafts/:id/attachments/:attachmentId — SPEC §5.2
+}

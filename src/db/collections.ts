@@ -1,4 +1,4 @@
-import type { Collection, Db, ObjectId } from 'mongodb';
+import type { Binary, Collection, Db, ObjectId } from 'mongodb';
 import type { Scope } from '../auth/scopes.js';
 import type { ProviderId } from '../providers/index.js';
 
@@ -86,6 +86,23 @@ export interface ProviderCopy {
   uidValidity: string;
 }
 
+/** A file attached to a draft. Its bytes are in `draftFiles`, copied there when it was attached. */
+export interface DraftAttachment {
+  id: ObjectId;
+  filename: string;
+  contentType: string;
+  size: number;
+}
+
+/** The bytes of one attachment: apart from the draft, so lists don't load them. */
+export interface DraftFileDoc {
+  _id: ObjectId;
+  userId: ObjectId;
+  mailboxId: ObjectId;
+  draftId: ObjectId;
+  data: Binary;
+}
+
 /** A draft (SPEC §5). Always stored here; the provider copy is optional. */
 export interface DraftDoc {
   _id: ObjectId;
@@ -113,6 +130,7 @@ export interface DraftDoc {
   sendRequestedAt?: Date | null;
   /** A reply whose address came from Reply-To and is not the sender's: the user is warned (SPEC §5.1). */
   replyToDiffers?: boolean;
+  attachments?: DraftAttachment[];
 }
 
 /** A tracked conversation (SPEC §6). */
@@ -184,6 +202,7 @@ export interface Collections {
   apiTokens: Collection<ApiTokenDoc>;
   mailboxes: Collection<MailboxDoc>;
   drafts: Collection<DraftDoc>;
+  draftFiles: Collection<DraftFileDoc>;
   threads: Collection<ThreadDoc>;
   threadMessages: Collection<ThreadMessageDoc>;
   watchState: Collection<WatchStateDoc>;
@@ -197,6 +216,7 @@ export function collections(db: Db): Collections {
     apiTokens: db.collection<ApiTokenDoc>('apiTokens'),
     mailboxes: db.collection<MailboxDoc>('mailboxes'),
     drafts: db.collection<DraftDoc>('drafts'),
+    draftFiles: db.collection<DraftFileDoc>('draftFiles'),
     threads: db.collection<ThreadDoc>('threads'),
     threadMessages: db.collection<ThreadMessageDoc>('threadMessages'),
     watchState: db.collection<WatchStateDoc>('watchState'),
@@ -223,6 +243,8 @@ export async function ensureIndexes(db: Db): Promise<void> {
     c.mailboxes.createIndex({ userId: 1, address: 1 }, { unique: true, name: 'userId_address_unique' }),
     c.drafts.createIndex({ userId: 1, updatedAt: -1 }, { name: 'userId_updatedAt' }),
     c.drafts.createIndex({ mailboxId: 1 }, { name: 'mailboxId' }),
+    c.draftFiles.createIndex({ userId: 1, draftId: 1 }, { name: 'userId_draftId' }),
+    c.draftFiles.createIndex({ userId: 1, mailboxId: 1 }, { name: 'userId_mailboxId' }),
     c.threads.createIndex({ userId: 1, lastActivityAt: -1 }, { name: 'userId_lastActivityAt' }),
     // Multikey and unique: two threads of one mailbox can't share a Message-ID, so two requests
     // tracking the same conversation at once end up with one thread.

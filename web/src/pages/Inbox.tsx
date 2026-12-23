@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent } from 'react';
-import { mail } from '../api.js';
+import { download, mail } from '../api.js';
 import type { Mailbox, Message, Reply, Summary } from '../types.js';
 import { Alert, Page, displayName, emailOf, message as messageOf, notify, useAction, useLoad, when } from '../ui.js';
 
@@ -245,11 +245,23 @@ function Reader(props: { summary: Summary; box: string; onReply: (reply: Reply) 
       {message.data && message.data.attachments.length > 0 && (
         <div className="row">
           {message.data.attachments.map((a, i) => (
-            <span className="pill" key={i}>
-              {a.filename ?? a.contentType} · {Math.ceil(a.size / 1024)} KB
-            </span>
+            <button
+              type="button"
+              key={i}
+              title="Download"
+              disabled={action.busy}
+              onClick={() =>
+                void action.run(() =>
+                  download(
+                    `/mailboxes/${message.data!.mailboxId}/messages/${message.data!.uid}/attachments/${a.index}?folder=${encodeURIComponent(message.data!.folder)}`,
+                    a.filename ?? 'attachment',
+                  ),
+                )
+              }
+            >
+              {a.filename ?? a.contentType} · {Math.ceil(a.size / 1024)} KB ↓
+            </button>
           ))}
-          <span className="muted small">Attachments are listed only; open them in webmail.</span>
         </div>
       )}
     </article>

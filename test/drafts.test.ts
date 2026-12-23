@@ -3,7 +3,8 @@ import type { FastifyInstance } from 'fastify';
 import { ObjectId } from 'mongodb';
 import { collections, type ProviderCopy } from '../src/db/collections.js';
 import { AppError } from '../src/lib/errors.js';
-import type { MailReader, MessageFull } from '../src/services/mail-reader.js';
+import type { AttachmentFile, MailReader, MessageFull } from '../src/services/mail-reader.js';
+import { attachmentHeader, safeName, safeType } from '../src/lib/files.js';
 import { prefixedSubject, replyRecipients, replyText, replyThreading } from '../src/lib/reply.js';
 import type { MailWriter } from '../src/services/mail-writer.js';
 import { bearer, buildTestApp, closeTestApp, loginUser, seedApiToken } from './helpers.js';
@@ -23,6 +24,11 @@ describe('drafts', () => {
   /** When set, send() reports it has started and then waits: no timers, so no flakiness under load. */
   let gate: { started: () => void; release: Promise<void> } | null = null;
   let chain: string[] | null = null;
+  /** The attachments of that message, with their bytes. */
+  let files: AttachmentFile[] = [];
+  const file = (index: number, filename: string, data: string | null, contentType = 'application/pdf'): AttachmentFile => ({
+    index, filename, contentType, size: data?.length ?? 20_000_000, data: data === null ? null : Buffer.from(data),
+  });
   /** What the reader finds when asked for a message. */
   let original: MessageFull | null = null;
   const email = (o: Partial<MessageFull> = {}): MessageFull => ({
@@ -51,6 +57,7 @@ describe('drafts', () => {
     },
     async list() { return []; },
     async get() { return original; },
+    async files(_access, _ref, only) { return files.filter((f) => only === undefined || f.index === only); },
     async findByMessageId() { await interrupt(); return chain ? { references: chain } : null; },
   };
   const writer: MailWriter = {
@@ -83,8 +90,8 @@ describe('drafts', () => {
   afterAll(() => closeTestApp(app));
   beforeEach(async () => {
     nextUid = 100; log.length = 0; sent.length = 0; saved.length = 0;
-    failSave = false; failSend = null; sendDelay = 0; chain = null; gate = null; during = null; original = null;
-    await Promise.all([c.users.deleteMany({}), c.apiTokens.deleteMany({}), c.mailboxes.deleteMany({}), c.drafts.deleteMany({})]);
+    failSave = false; failSend = null; sendDelay = 0; chain = null; gate = null; during = null; original = null; files = [];
+    await Promise.all([c.users.deleteMany({}), c.apiTokens.deleteMany({}), c.mailboxes.deleteMany({}), c.drafts.deleteMany({}), c.draftFiles.deleteMany({})]);
   });
 
   async function user(name: string, scopes: Parameters<typeof seedApiToken>[2] = ['drafts:write', 'mailboxes:write']) {
@@ -560,9 +567,9 @@ describe('drafts', () => {
       expect(res.json().error).toBe('no_reply_address');
     });
 
-    it('a forward takes its recipients from the caller and says attachments are left out', async () => {
+    it('a forward takes its recipients from the caller and says which files are left out', async () => {
       const t = await setup('r5');
-      original = email({ attachments: [{ filename: 'a.pdf', contentType: 'application/pdf', size: 1 }] });
+      original = email({ attachments: [{ index: 0, filename: 'a.pdf', contentType: 'application/pdf', size: 1 }] });
       const res = await t.forward({ to: ['dee@x.test'], text: 'See below' });
       expect(res.statusCode).toBe(201);
       expect(res.json()).toMatchObject({ to: ['dee@x.test'], subject: 'Fwd: Budget', inReplyTo: null, references: [], attachmentsOmitted: 1 });
@@ -596,6 +603,139 @@ describe('drafts', () => {
       expect(replyRecipients(own, 'me@gmail.com', true)).toMatchObject({ to: ['bob@x.test'], cc: ['cy@x.test'], replyToDiffers: false });
       const self = email({ from: ['me@gmail.com'], to: ['me@gmail.com'], cc: [] });
       expect(replyRecipients(self, 'me@gmail.com', false).to).toEqual(['me@gmail.com']);
+    });
+  });
+
+  describe('attachments', () => {
+    const b64 = (text: string) => Buffer.from(text).toString('base64');
+    async function setup(name: string, provider: 'gmail' | 'aruba' = 'aruba') {
+      const u = await user(name, ['drafts:write', 'mail:read', 'mailboxes:write']);
+      const box = await mailbox(u.headers, provider);
+      const draft = async (more: object = {}) => (await create(u.headers, box.id, body(more))).json();
+      const upload = (id: string, filename: string, text: string, more: object = {}) =>
+        call(u.headers, 'POST', `/drafts/${id}/attachments`, { filename, contentBase64: b64(text), ...more });
+      return { u, box, draft, upload };
+    }
+
+    it('an upload is listed, bumps rev, withdraws a send request and is what gets sent; the bytes go after', async () => {
+      const t = await setup('f1');
+      const d = await t.draft();
+      await call(t.u.headers, 'POST', `/drafts/${d.id}/send-request`);
+      const res = await t.upload(d.id, 'notes.csv', 'a,b\nSECRETROW,2');
+      expect(res.statusCode).toBe(201);
+      expect(res.json()).toMatchObject({ rev: 1, sendRequestedAt: null, attachments: [{ filename: 'notes.csv', contentType: 'text/csv', size: 15 }] });
+      expect(res.json().rendered).not.toContain('SECRETROW');
+      // The revision read before the file was added can't send it.
+      expect((await send(t.u, d.id, 0)).json().error).toBe('draft_changed');
+      expect(sent).toHaveLength(0);
+      expect((await send(t.u, d.id, 1)).statusCode).toBe(200);
+      expect(sent[0]!.raw).toContain('filename=notes.csv');
+      expect(sent[0]!.raw).toContain(b64('a,b\nSECRETROW,2'));
+      expect(await c.draftFiles.countDocuments()).toBe(0);
+    });
+
+    it('downloads as a file that a browser will not render; another user gets 404', async () => {
+      const t = await setup('f2');
+      const d = await t.draft();
+      const added = (await t.upload(d.id, 'pagina é.html', '<script>x</script>', { contentType: 'text/html' })).json();
+      const url = `/drafts/${d.id}/attachments/${added.attachments[0].id}`;
+      const res = await call(t.u.headers, 'GET', url);
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toBe('<script>x</script>');
+      expect(res.headers['content-disposition']).toBe(`attachment; filename="pagina _.html"; filename*=UTF-8''pagina%20%C3%A9.html`);
+      expect(res.headers['x-content-type-options']).toBe('nosniff');
+      expect(res.headers['content-security-policy']).toContain('sandbox');
+      const other = await setup('f3');
+      expect((await call(other.u.headers, 'GET', url)).statusCode).toBe(404);
+      expect((await call(other.u.headers, 'DELETE', url)).statusCode).toBe(404);
+      expect((await other.upload(d.id, 'x.txt', 'x')).statusCode).toBe(404);
+      expect(await c.draftFiles.countDocuments()).toBe(1);
+    });
+
+    it('removing takes the bytes with it, a stale rev changes nothing, and the provider copy follows', async () => {
+      const t = await setup('f4');
+      const d = await t.draft({ saveToProvider: true });
+      const first = (await t.upload(d.id, 'one.txt', 'ONE')).json();
+      expect(saved.at(-1)!.raw).toContain(b64('ONE'));
+      const second = (await t.upload(d.id, 'two.txt', 'TWO')).json();
+      expect(saved.at(-1)!.raw).toContain(b64('ONE'));
+      expect(saved.at(-1)!.raw).toContain(b64('TWO'));
+      expect(second.rev).toBe(2);
+      const url = `/drafts/${d.id}/attachments/${first.attachments[0].id}`;
+      expect((await call(t.u.headers, 'DELETE', `${url}?rev=1`)).statusCode).toBe(409);
+      const res = await call(t.u.headers, 'DELETE', `${url}?rev=2`);
+      expect(res.json().attachments.map((a: { filename: string }) => a.filename)).toEqual(['two.txt']);
+      expect(saved.at(-1)!.raw).not.toContain(b64('ONE'));
+      expect(await c.draftFiles.countDocuments()).toBe(1);
+      expect((await t.upload(d.id, 'three.txt', 'x', { rev: 1 })).json().error).toBe('draft_changed');
+      expect(await c.draftFiles.countDocuments()).toBe(1);
+    });
+
+    it('holds 10 MB and 20 files; bad names and bad base64 are refused; a sent draft takes none', async () => {
+      const t = await setup('f5');
+      const d = await t.draft();
+      const big = 'x'.repeat(6 * 1024 * 1024);
+      expect((await t.upload(d.id, 'a.bin', big)).statusCode).toBe(201);
+      const over = await t.upload(d.id, 'b.bin', big);
+      expect(over.statusCode).toBe(413);
+      expect(over.json().error).toBe('attachments_too_large');
+      expect(await c.draftFiles.countDocuments()).toBe(1);
+      for (const filename of ['../x', 'a/b', 'a\r\nb', '']) {
+        expect((await t.upload(d.id, filename, 'x')).statusCode, JSON.stringify(filename)).toBe(400);
+      }
+      expect((await call(t.u.headers, 'POST', `/drafts/${d.id}/attachments`, { filename: 'a', contentBase64: 'not base64!' })).statusCode).toBe(400);
+      for (let i = 1; i < 20; i++) expect((await t.upload(d.id, `${i}.txt`, 'x')).statusCode).toBe(201);
+      expect((await t.upload(d.id, '20.txt', 'x')).statusCode).toBe(413);
+      const done = await t.draft();
+      expect((await send(t.u, done.id)).statusCode).toBe(200);
+      expect((await t.upload(done.id, 'x.txt', 'x')).json().error).toBe('draft_not_editable');
+    });
+
+    it('a file from an email is copied when attached, not when sent', async () => {
+      const t = await setup('f6');
+      const d = await t.draft();
+      files = [file(0, 'a.pdf', 'FIRST'), file(1, '../../evil\r\n.pdf', 'SECOND', 'bad type\r\nX: 1'), file(2, 'huge.zip', null)];
+      const from = (index: number) =>
+        call(t.u.headers, 'POST', `/drafts/${d.id}/attachments/from-message`, { mailboxId: t.box.id, folder: 'INBOX', uid: 7, index });
+      const res = await from(1);
+      expect(res.statusCode).toBe(201);
+      expect(res.json().attachments[0]).toMatchObject({ filename: '.._.._evil.pdf', contentType: 'application/octet-stream' });
+      expect((await from(2)).statusCode).toBe(413);
+      expect((await from(9)).statusCode).toBe(404);
+      files = [file(1, 'changed.pdf', 'CHANGED')];
+      expect((await send(t.u, d.id, 1)).statusCode).toBe(200);
+      expect(sent[0]!.raw).toContain(b64('SECOND'));
+      expect(sent[0]!.raw).not.toContain(b64('CHANGED'));
+    });
+
+    it('a forward carries the original’s files, those that fit, unless told not to', async () => {
+      const t = await setup('f7');
+      original = email({ attachments: [0, 1].map((index) => ({ index, filename: `${index}.pdf`, contentType: 'application/pdf', size: 3 })) });
+      files = [file(0, '0.pdf', 'ZERO'), file(1, 'huge.pdf', null)];
+      const forward = async (more: object = {}) =>
+        (await call(t.u.headers, 'POST', `/mailboxes/${t.box.id}/messages/7/forward`, { to: ['dee@x.test'], ...more })).json();
+      expect(await forward()).toMatchObject({ attachmentsOmitted: 1, attachments: [{ filename: '0.pdf', size: 4 }] });
+      expect(await forward({ includeAttachments: false })).toMatchObject({ attachmentsOmitted: 2, attachments: [] });
+      expect(await c.draftFiles.countDocuments()).toBe(1);
+    });
+
+    it('the bytes go with the draft and with the mailbox', async () => {
+      const t = await setup('f8');
+      const d = await t.draft();
+      await t.upload(d.id, 'a.txt', 'x');
+      await t.upload((await t.draft()).id, 'b.txt', 'x');
+      expect((await call(t.u.headers, 'DELETE', `/drafts/${d.id}`)).statusCode).toBe(204);
+      expect(await c.draftFiles.countDocuments()).toBe(1);
+      expect((await call(t.u.headers, 'DELETE', `/mailboxes/${t.box.id}`)).statusCode).toBe(204);
+      expect(await c.draftFiles.countDocuments()).toBe(0);
+    });
+
+    it('names and types from mail can’t add header lines or name a path', () => {
+      expect(safeName('a\r\nContent-Type: x/y')).toBe('aContent-Type: x_y');
+      expect(safeName('\u202Efdp.exe')).toBe('fdp.exe');
+      expect(safeName(null)).toBe('attachment');
+      expect(safeType('text/html\r\nX: 1')).toBe('application/octet-stream');
+      expect(attachmentHeader('a"; b=1.txt')).toMatch(/^attachment; filename="a_; b=1.txt"; filename\*=UTF-8''a%22%3B%20b%3D1.txt$/);
     });
   });
 });

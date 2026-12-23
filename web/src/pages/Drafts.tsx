@@ -1,9 +1,18 @@
 import { useEffect, useState } from 'react';
-import { ApiError, mail, session } from '../api.js';
+import { ApiError, download, mail, session } from '../api.js';
 import type { Draft, Mailbox, Reply } from '../types.js';
 import { Alert, Confirm, Field, Page, mayLeave, notify, setUnsaved, useAction, useLoad, when } from '../ui.js';
 
 const MAX_RECIPIENTS = 50;
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const size = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
+const base64 = (file: File) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+    reader.onerror = () => reject(new Error('The file could not be read.'));
+    reader.readAsDataURL(file);
+  });
 const split = (value: string) =>
   value
     .split(',')
@@ -226,6 +235,27 @@ function Editor(props: {
     return next;
   };
 
+  /** A change to the files of the draft: saved text first, so both end up on the same version. */
+  const changeFiles = (change: (current: Draft) => Promise<Draft>, done: string) =>
+    void action.run(async () => {
+      const current = await save();
+      const next = await checked(change(current));
+      show(next);
+      props.onSaved(next);
+      notify(done);
+    });
+
+  const attach = (file: File) =>
+    changeFiles(async (current) => {
+      if (file.size > MAX_UPLOAD_BYTES) throw new Error('A draft holds at most 10 MB of attachments.');
+      return mail<Draft>('POST', `/drafts/${current.id}/attachments`, {
+        filename: file.name,
+        ...(file.type ? { contentType: file.type } : {}),
+        contentBase64: await base64(file),
+        rev: current.rev,
+      });
+    }, 'File attached');
+
   if (props.mailboxes.length === 0) {
     return (
       <div className="detail">
@@ -316,6 +346,40 @@ function Editor(props: {
       <Field label="Message">
         <textarea rows={10} value={form.text} disabled={sent} onChange={(e) => change({ text: e.target.value })} />
       </Field>
+      <div className="files">
+        {saved?.attachments.map((a) => (
+          <div className="row" key={a.id}>
+            <span className="pill">
+              {a.filename} · {size(a.size)}
+            </span>
+            <button type="button" onClick={() => void action.run(() => download(`/drafts/${saved.id}/attachments/${a.id}`, a.filename))}>
+              Download
+            </button>
+            {!sent && (
+              <button
+                type="button"
+                disabled={action.busy}
+                onClick={() => changeFiles((current) => mail<Draft>('DELETE', `/drafts/${current.id}/attachments/${a.id}?rev=${current.rev}`), 'File removed')}
+              >
+                Remove
+              </button>
+            )}
+          </div>
+        ))}
+        {!sent && (
+          <Field label="Attach a file">
+            <input
+              type="file"
+              disabled={action.busy || (!saved && !split(form.to).length)}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) attach(file);
+              }}
+            />
+          </Field>
+        )}
+      </div>
       <Alert>{action.error}</Alert>
       {confirming && (
         <div className="notice warn" role="alert">
@@ -325,6 +389,10 @@ function Editor(props: {
           <span>Cc: {split(form.cc).join(', ') || 'nobody'}</span>
           <span>Bcc: {split(form.bcc).join(', ') || 'nobody'}</span>
           <span>Subject: {form.subject || '(no subject)'}</span>
+          <span>
+            Attachments:{' '}
+            {saved?.attachments.length ? saved.attachments.map((a) => `${a.filename} (${a.contentType}, ${size(a.size)})`).join(', ') : 'none'}
+          </span>
           {/* The whole text, not a scrolling box: nothing can hide further down. */}
           <div className="body review">{form.text}</div>
           <div className="row">

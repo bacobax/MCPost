@@ -21,6 +21,11 @@ describe('messages', () => {
   const calls: Array<{ op: string; address: string; password: string; opts: unknown }> = [];
   let failFor: string | null = null;
   const reader: MailReader = {
+    async files(_access, { uid }, only) {
+      if (uid === 404) return null;
+      const all = [{ index: 0, filename: 'report.pdf', contentType: 'application/pdf', size: 3, data: Buffer.from('PDF') }, { index: 1, filename: 'big.iso', contentType: 'application/x-iso9660-image', size: 99_000_000, data: null }];
+      return all.filter((f) => only === undefined || f.index === only);
+    },
     async search(a, opts) {
       calls.push({ op: 'search', address: a.address, password: a.password, opts });
       if (a.address === failFor) throw new AppError(502, 'mail_server_unreachable', 'down');
@@ -265,6 +270,22 @@ describe('messages', () => {
     });
     expect(res.statusCode).toBe(404);
     expect(organized).toEqual([]);
+  });
+
+  it('one attachment downloads as a file; unknown is 404, too large 413, someone else’s 404', async () => {
+    const t = await user('dl', [...full]);
+    const id = await registered(t.headers, 'aruba', 'dl@aruba.it', 'x');
+    const res = await get(t.headers, `/mailboxes/${id}/messages/5/attachments/0`);
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toBe('PDF');
+    expect(res.headers['content-type']).toBe('application/pdf');
+    expect(res.headers['content-disposition']).toContain('attachment; filename="report.pdf"');
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect((await get(t.headers, `/mailboxes/${id}/messages/5/attachments/1`)).statusCode).toBe(413);
+    expect((await get(t.headers, `/mailboxes/${id}/messages/5/attachments/2`)).statusCode).toBe(404);
+    expect((await get(t.headers, `/mailboxes/${id}/messages/404/attachments/0`)).statusCode).toBe(404);
+    const other = await user('dl2', [...full]);
+    expect((await get(other.headers, `/mailboxes/${id}/messages/5/attachments/0`)).statusCode).toBe(404);
   });
 
   it('GET /messages merges every mailbox newest first, and one failing mailbox only lands in errors', async () => {

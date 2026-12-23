@@ -72,6 +72,7 @@ export async function deleteMailbox(db: Db, userId: ObjectId, id: ObjectId): Pro
   const res = await c.mailboxes.deleteOne({ _id: id, userId });
   if (res.deletedCount === 0) return false;
   await c.drafts.deleteMany({ userId, mailboxId: id });
+  await c.draftFiles.deleteMany({ userId, mailboxId: id });
   await c.threads.deleteMany({ userId, mailboxId: id });
   await c.threadMessages.deleteMany({ userId, mailboxId: id });
   await c.watchState.deleteMany({ userId, mailboxId: id });

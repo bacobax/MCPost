@@ -70,6 +70,9 @@ function fetchReply(m: Fake, seq: number, items: string): string {
     const content = part === 'TEXT' ? (m.body ?? '') : (m.parts?.[part!] ?? '');
     out.push(`BODY[${part}]<0> ${literal(content.slice(0, Number(max)))}`);
   }
+  for (const [, part] of items.matchAll(/BODY\.PEEK\[([\d.]+)\](?!<)/g)) {
+    out.push(`BODY[${part}] ${literal(m.parts?.[part!] ?? '')}`);
+  }
   return `* ${seq} FETCH (${out.join(' ')})\r\n`;
 }
 
@@ -336,6 +339,31 @@ describe('imapMailReader against a fake server', () => {
     const fetched = commands.filter((c) => c.includes('UID FETCH')).join('\n');
     expect(fetched).not.toContain('BODY.PEEK[]');
     expect(fetched).not.toContain('BODY.PEEK[2]');
+  });
+
+  it('files: the same index names the same file in a small message and in a large one', async () => {
+    const source = [
+      'Content-Type: multipart/mixed; boundary=b', '',
+      '--b', 'Content-Type: text/plain', '', 'hi',
+      '--b', 'Content-Type: text/csv; name="a.csv"', 'Content-Disposition: attachment; filename="a.csv"', 'Content-Transfer-Encoding: base64', '', Buffer.from('a,b').toString('base64'),
+      '--b--', '',
+    ].join('\r\n');
+    const [headerLine = '', , ...rest] = source.split('\r\n');
+    folders = [inbox({ uid: 3, headers: [headerLine], body: rest.join('\r\n') })];
+    const small = await imapMailReader.files(access(), { folder: 'INBOX', uid: 3 });
+    expect(small).toEqual([{ index: 0, filename: 'a.csv', contentType: 'text/csv', size: 3, data: Buffer.from('a,b') }]);
+
+    const structure =
+      '(("TEXT" "PLAIN" ("CHARSET" "utf-8") NIL NIL "7BIT" 2 1 NIL NIL NIL)' +
+      '("TEXT" "CSV" ("NAME" "a.csv") NIL NIL "BASE64" 4 1 NIL ("ATTACHMENT" ("FILENAME" "a.csv")) NIL)' +
+      '("APPLICATION" "ZIP" ("NAME" "huge.zip") NIL NIL "BASE64" 16000000 NIL ("ATTACHMENT" ("FILENAME" "huge.zip")) NIL) "MIXED" ("BOUNDARY" "b") NIL NIL)';
+    folders = [inbox({ uid: 4, size: 17_000_000, structure, parts: { '1': 'hi', '2': Buffer.from('a,b').toString('base64'), '3': 'NEVER' } })];
+    const large = await imapMailReader.files(access(), { folder: 'INBOX', uid: 4 });
+    expect(large![0]).toEqual(small![0]);
+    expect(large![1]).toMatchObject({ index: 1, filename: 'huge.zip', data: null });
+    expect(commands.join('\n')).not.toContain('BODY.PEEK[3]');
+    expect(await imapMailReader.files(access(), { folder: 'INBOX', uid: 4 }, 0)).toEqual([small![0]]);
+    expect(await imapMailReader.files(access(), { folder: 'INBOX', uid: 99 })).toBeNull();
   });
 
   it('a large message that is one text part', async () => {

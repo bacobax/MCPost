@@ -12,6 +12,7 @@ export interface RenderInput {
   inReplyTo: string | null;
   references: string[];
   date: Date;
+  attachments?: Array<{ filename: string; contentType: string; content: Buffer }>;
 }
 
 function compile(d: RenderInput, keepBcc: boolean): Promise<Buffer> {
@@ -26,6 +27,7 @@ function compile(d: RenderInput, keepBcc: boolean): Promise<Buffer> {
     date: d.date,
     ...(d.inReplyTo ? { inReplyTo: d.inReplyTo } : {}),
     ...(d.references.length ? { references: d.references } : {}),
+    ...(d.attachments?.length ? { attachments: d.attachments } : {}),
   });
   const node = composer.compile();
   node.keepBcc = keepBcc;

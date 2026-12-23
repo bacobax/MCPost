@@ -1,5 +1,5 @@
 import type { Db, ObjectId } from 'mongodb';
-import { collections, type DraftDoc, type ProviderCopy } from '../db/collections.js';
+import { collections, type DraftDoc, type DraftFileDoc, type ProviderCopy } from '../db/collections.js';
 
 /**
  * Drafts — SPEC §5. Every query is filtered by `userId`: another user's draft is just not found.
@@ -49,7 +49,7 @@ export function listDrafts(
 }
 
 export type DraftContent = Pick<DraftDoc, 'to' | 'cc' | 'bcc' | 'subject' | 'text'>;
-type StoredContent = DraftContent & Pick<DraftDoc, 'replyToDiffers'>;
+type StoredContent = DraftContent & Pick<DraftDoc, 'replyToDiffers' | 'attachments'>;
 
 /** Matches a draft at this revision; drafts stored before revisions existed count as 0. */
 const atRev = (rev: number) => (rev === 0 ? { $in: [0, null] as unknown as number[] } : rev);
@@ -118,4 +118,17 @@ export async function markDraftSent(db: Db, userId: ObjectId, id: ObjectId, now:
     { _id: id, userId },
     { $set: { status: 'sent', sendingAt: null, sentAt: now, providerCopy: null, sendRequestedAt: null, updatedAt: now } },
   );
+}
+
+export async function insertDraftFiles(db: Db, files: DraftFileDoc[]): Promise<void> {
+  if (files.length > 0) await collections(db).draftFiles.insertMany(files);
+}
+
+export function findDraftFiles(db: Db, userId: ObjectId, draftId: ObjectId, ids: ObjectId[]): Promise<DraftFileDoc[]> {
+  return collections(db).draftFiles.find({ userId, draftId, _id: { $in: ids } }).toArray();
+}
+
+/** Without `ids`, every file of the draft. */
+export async function deleteDraftFiles(db: Db, userId: ObjectId, draftId: ObjectId, ids?: ObjectId[]): Promise<void> {
+  await collections(db).draftFiles.deleteMany({ userId, draftId, ...(ids ? { _id: { $in: ids } } : {}) });
 }

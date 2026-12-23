@@ -45,6 +45,23 @@ export const forwardFields = {
   bcc: addresses.default([]),
   text: text.default(''),
   saveToProvider: z.boolean().default(false),
+  includeAttachments: z.boolean().default(true),
+};
+
+/** A file's name: one line, no path. */
+export const filename = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  // eslint-disable-next-line no-control-regex
+  .refine((s) => !/[\x00-\x1f\x7f\\/]/.test(s), 'must be a file name, without a path');
+/** Which attachment of which email. */
+export const attachmentRef = {
+  mailboxId: objectIdString,
+  folder: z.string().trim().min(1).max(200),
+  uid: z.number().int().min(1),
+  index: z.number().int().min(0),
 };
 
 /** The revision of a draft, as its view gives it. */

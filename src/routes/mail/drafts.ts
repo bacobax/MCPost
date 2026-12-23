@@ -2,11 +2,15 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { apiTokenContext } from '../../auth/context.js';
+import { MAX_DRAFT_BYTES, textType } from '../../lib/files.js';
 import { idParams, objectIdString, toObjectId } from '../../lib/ids.js';
+import { sendFile } from '../../lib/send-file.js';
 import {
+  attachmentRef,
   draftFields,
   draftPatchFields,
   draftRev,
+  filename,
   forwardFields,
   hasChange,
   replyFields,
@@ -20,7 +24,8 @@ import {
  * No API token can send. These routes write drafts and ask for one to be sent; sending itself is
  * POST /me/drafts/:id/send, with the user's login session (src/routes/me.ts).
  * Draft shape: { id, mailboxId, to, cc, bcc, subject, text, inReplyTo, references, savedToProvider,
- *                status: 'draft' | 'sent', updatedAt, rev, sendRequestedAt, replyToDiffers, rendered }
+ *                status: 'draft' | 'sent', updatedAt, rev, sendRequestedAt, replyToDiffers,
+ *                attachments: [{ id, filename, contentType, size }], rendered }
  *   `rev` goes up with every change; `sendRequestedAt` is set while the user is asked to send it.
  *   `rendered` = the draft as ready-to-copy text (headers + body).
  * What a draft may contain is in src/lib/mail-input.ts, shared with the MCP tools.
@@ -42,8 +47,22 @@ const draftView = z.object({
   rev: z.number(),
   sendRequestedAt: z.string().nullable(),
   replyToDiffers: z.boolean(),
+  attachments: z.array(z.object({ id: z.string(), filename: z.string(), contentType: z.string(), size: z.number() })),
   rendered: z.string(),
 });
+
+/** Base64 of the most a draft holds, plus a little for the rest of the body. */
+const MAX_BASE64 = Math.ceil(MAX_DRAFT_BYTES / 3) * 4;
+const uploadBody = z
+  .object({
+    filename,
+    contentType: z.string().max(200).optional(),
+    contentBase64: z.base64().max(MAX_BASE64),
+    rev: draftRev.optional(),
+  })
+  .strict();
+const fromMessageBody = z.object({ ...attachmentRef, rev: draftRev.optional() }).strict();
+const attachmentParams = idParams.extend({ attachmentId: objectIdString });
 
 const originalParams = idParams.extend({ uid: z.coerce.number().int().min(1) });
 const folder = z.string().trim().min(1).max(200).default('INBOX');
@@ -88,9 +107,9 @@ export const draftRoutes: FastifyPluginAsyncZod = async (app) => {
   /**
    * POST /mailboxes/:id/messages/:uid/forward — draft a forward.  §5.1
    * Scopes: drafts:write and mail:read. Sends nothing.
-   * Body: { folder? (default INBOX), to[], cc?[], bcc?[], text?, saveToProvider? }
-   * "Fwd: " subject and the original below the text. Its attachments are NOT copied.
-   * 201: Draft & { attachmentsOmitted }
+   * Body: { folder? (default INBOX), to[], cc?[], bcc?[], text?, saveToProvider?, includeAttachments? (default true) }
+   * "Fwd: " subject and the original below the text, with its attachments (as many as fit).
+   * 201: Draft & { attachmentsOmitted }   how many of the original's files are not on the draft
    */
   app.post(
     '/mailboxes/:id/messages/:uid/forward',
@@ -200,5 +219,79 @@ export const draftRoutes: FastifyPluginAsyncZod = async (app) => {
     '/drafts/:id/send-request',
     { ...write, schema: { params: idParams, response: { 200: draftView } } },
     async (request) => svc().cancelSendRequest(apiTokenContext(request).user.id, toObjectId(request.params.id)),
+  );
+
+  /**
+   * POST /drafts/:id/attachments — upload a file onto a draft.  §5.2
+   * Body: { filename, contentType?, contentBase64, rev? }   At most 20 files and 10 MB per draft.
+   * Like any change it bumps `rev` and withdraws a send request.
+   * 201: Draft     Too much → 413 attachments_too_large; sent draft → 409 draft_not_editable.
+   */
+  app.post(
+    '/drafts/:id/attachments',
+    {
+      ...write,
+      // The guard runs before the body is read, so only a token holder can send this much.
+      bodyLimit: MAX_BASE64 + 10_000,
+      preHandler: (request: FastifyRequest, reply: FastifyReply) => app.limitMailRead(request, reply),
+      schema: { params: idParams, body: uploadBody, response: { 201: draftView } },
+    },
+    async (request, reply) => {
+      const { filename: name, contentType, contentBase64, rev } = request.body;
+      const file = { filename: name, contentType: contentType ?? textType(name), data: Buffer.from(contentBase64, 'base64') };
+      const draft = await svc().attach(apiTokenContext(request).user.id, toObjectId(request.params.id), file, rev);
+      return reply.code(201).send(draft);
+    },
+  );
+
+  /**
+   * POST /drafts/:id/attachments/from-message — attach a file of one of your emails.  §5.2
+   * Scopes: drafts:write and mail:read. Body: { mailboxId, folder, uid, index, rev? }
+   * The bytes are copied now, so what is approved is what gets sent.
+   * 201: Draft     Unknown mailbox, message or attachment → 404.
+   */
+  app.post(
+    '/drafts/:id/attachments/from-message',
+    { ...answer, schema: { params: idParams, body: fromMessageBody, response: { 201: draftView } } },
+    async (request, reply) => {
+      const { rev, mailboxId, ...from } = request.body;
+      const draft = await svc().attachFromMessage(
+        apiTokenContext(request).user.id,
+        toObjectId(request.params.id),
+        { mailboxId: toObjectId(mailboxId), ...from },
+        rev,
+      );
+      return reply.code(201).send(draft);
+    },
+  );
+
+  /** GET /drafts/:id/attachments/:attachmentId — download a file of a draft.  §5.2   200: the bytes, as a download. */
+  app.get(
+    '/drafts/:id/attachments/:attachmentId',
+    { ...write, schema: { params: attachmentParams } },
+    async (request, reply) => {
+      const { id, attachmentId } = request.params;
+      return sendFile(reply, await svc().file(apiTokenContext(request).user.id, toObjectId(id), toObjectId(attachmentId)));
+    },
+  );
+
+  /**
+   * DELETE /drafts/:id/attachments/:attachmentId — take a file off a draft.  §5.2
+   * Query: rev?     200: Draft
+   */
+  app.delete(
+    '/drafts/:id/attachments/:attachmentId',
+    {
+      ...write,
+      schema: {
+        params: attachmentParams,
+        querystring: z.object({ rev: z.coerce.number().int().min(0).optional() }),
+        response: { 200: draftView },
+      },
+    },
+    async (request) => {
+      const { id, attachmentId } = request.params;
+      return svc().detach(apiTokenContext(request).user.id, toObjectId(id), toObjectId(attachmentId), request.query.rev);
+    },
   );
 };

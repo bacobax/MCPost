@@ -1,0 +1,36 @@
+meta {
+  name: Attach from an email
+  type: http
+  seq: 17
+}
+
+post {
+  url: {{baseUrl}}/drafts/{{draftId}}/attachments/from-message
+  body: json
+  auth: inherit
+}
+
+body:json {
+  { "mailboxId": "{{mailboxId}}", "folder": "INBOX", "uid": {{attachmentUid}}, "index": 0 }
+}
+
+script:pre-request {
+  // Needs a real email with an attachment: set attachmentUid in your own (git-ignored) Bruno environment.
+  if (!bru.getEnvVar("attachmentUid") || !/^[a-f0-9]{24}$/.test(bru.getVar("mailboxId") || "")) {
+    bru.runner.skipRequest();
+  } else {
+    bru.setVar("attachmentUid", bru.getEnvVar("attachmentUid"));
+  }
+}
+
+tests {
+  test("returns 201", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+}
+
+docs {
+  POST /drafts/:id/attachments/from-message — SPEC §5.2
+
+  Scopes drafts:write and mail:read.
+}

@@ -2,6 +2,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { apiTokenContext } from '../../auth/context.js';
+import { sendFile } from '../../lib/send-file.js';
 import { idParams, toObjectId } from '../../lib/ids.js';
 import {
   destination,
@@ -45,7 +46,7 @@ const full = head.extend({
   inReplyTo: z.string().nullable(),
   references: z.array(z.string()),
   text: z.string(),
-  attachments: z.array(z.object({ filename: z.string().nullable(), contentType: z.string(), size: z.number() })),
+  attachments: z.array(z.object({ index: z.number(), filename: z.string().nullable(), contentType: z.string(), size: z.number() })),
 });
 
 const bool = z.stringbool();
@@ -215,6 +216,27 @@ export const messageRoutes: FastifyPluginAsyncZod = async (app) => {
     async (request) => {
       const { id, uid } = request.params;
       return app.messageService.get(apiTokenContext(request).user.id, toObjectId(id), { uid, ...request.query });
+    },
+  );
+
+  /**
+   * GET /mailboxes/:id/messages/:uid/attachments/:index — download one attachment.  §4.4
+   * Scope: mail:read. Rate-limited like the other reads. Query: folder (default INBOX).
+   * `index` is the one the message's attachment list gives.
+   * 200: the bytes, always as a download (Content-Disposition: attachment, nosniff).
+   * Unknown → 404; over 10 MB → 413 attachment_too_large.
+   */
+  app.get(
+    '/mailboxes/:id/messages/:uid/attachments/:index',
+    {
+      ...read,
+      preHandler: (request: FastifyRequest, reply: FastifyReply) => app.limitMailRead(request, reply),
+      schema: { params: uidParams.extend({ index: z.coerce.number().int().min(0) }), querystring: z.object({ folder }) },
+    },
+    async (request, reply) => {
+      const { id, uid, index } = request.params;
+      const file = await app.messageService.file(apiTokenContext(request).user.id, toObjectId(id), { uid, index, ...request.query });
+      return sendFile(reply, file);
     },
   );
 };

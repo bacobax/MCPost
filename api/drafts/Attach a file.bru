@@ -1,0 +1,40 @@
+meta {
+  name: Attach a file
+  type: http
+  seq: 14
+}
+
+post {
+  url: {{baseUrl}}/drafts/{{draftId}}/attachments
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "filename": "note.txt",
+    "contentBase64": "SGVsbG8="
+  }
+}
+
+script:pre-request {
+  if (!bru.getVar("draftId")) {
+    bru.runner.skipRequest();
+  }
+}
+
+tests {
+  test("returns 201", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+}
+
+script:post-response {
+  if (res.getStatus() === 201) bru.setVar("attachmentId", res.getBody().attachments.at(-1).id);
+}
+
+docs {
+  POST /drafts/:id/attachments — SPEC §5.2
+
+  Scope drafts:write. 10 MB and 20 files per draft.
+}

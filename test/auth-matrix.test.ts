@@ -14,7 +14,12 @@ const ADMIN_TOKEN = testConfig().adminToken;
 const HEX = '0123456789abcdef01234567';
 
 /** "/drafts/0123…" and "/threads/thr1" → the registered pattern "/drafts/:id". */
-const pattern = (url: string) => url.replaceAll(HEX, ':id').replace('/thr1', '/:id').replace(/\/messages\/42(?=$|\/(?:conversation|reply|forward)$)/, '/messages/:uid');
+const pattern = (url: string) => url
+  .replaceAll(HEX, ':id')
+  .replace('/thr1', '/:id')
+  .replace(/\/attachments\/:id$/, '/attachments/:attachmentId')
+  .replace(/\/attachments\/0$/, '/attachments/:index')
+  .replace(/\/messages\/42(?=$|\/(?:conversation|reply|forward|attachments\/:index)$)/, '/messages/:uid');
 
 /** The one scope each mail route needs. null = /mcp, which checks scopes per tool (§8). */
 /** A list = every one of them is needed. */
@@ -40,6 +45,11 @@ const NEEDS: Record<string, Scope | Scope[] | null> = {
   'DELETE /drafts/:id/send-request': 'drafts:write',
   'POST /mailboxes/:id/messages/:uid/reply': ['drafts:write', 'mail:read'],
   'POST /mailboxes/:id/messages/:uid/forward': ['drafts:write', 'mail:read'],
+  'GET /mailboxes/:id/messages/:uid/attachments/:index': 'mail:read',
+  'POST /drafts/:id/attachments': 'drafts:write',
+  'POST /drafts/:id/attachments/from-message': ['drafts:write', 'mail:read'],
+  'GET /drafts/:id/attachments/:attachmentId': 'drafts:write',
+  'DELETE /drafts/:id/attachments/:attachmentId': 'drafts:write',
   'GET /threads': 'threads:read',
   'POST /threads': 'threads:write',
   'GET /threads/:id': 'threads:read',

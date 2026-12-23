@@ -49,6 +49,11 @@ export const ROUTES: Array<[method: string, url: string, spec: string, guard: Gu
   ['POST', '/me/drafts/0123456789abcdef01234567/send', '§5', 'session'],
   ['POST', '/mailboxes/0123456789abcdef01234567/messages/42/reply', '§5.1', 'apiToken'],
   ['POST', '/mailboxes/0123456789abcdef01234567/messages/42/forward', '§5.1', 'apiToken'],
+  ['GET', '/mailboxes/0123456789abcdef01234567/messages/42/attachments/0', '§4.4', 'apiToken'],
+  ['POST', '/drafts/0123456789abcdef01234567/attachments', '§5.2', 'apiToken'],
+  ['POST', '/drafts/0123456789abcdef01234567/attachments/from-message', '§5.2', 'apiToken'],
+  ['GET', '/drafts/0123456789abcdef01234567/attachments/0123456789abcdef01234567', '§5.2', 'apiToken'],
+  ['DELETE', '/drafts/0123456789abcdef01234567/attachments/0123456789abcdef01234567', '§5.2', 'apiToken'],
   // threads — §6
   ['GET', '/threads', '§6.5', 'apiToken'],
   ['POST', '/threads', '§6.2', 'apiToken'],
