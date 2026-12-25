@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { login, register } from '../api.js';
-import { Alert, Field, useAction } from '../ui.js';
+import { Icon, Mark } from '../icons.js';
+import { Alert, Field, Segmented, useAction } from '../ui.js';
 
 export function SignIn(props: { startError: string | undefined; onSignedIn: () => Promise<void> }) {
-  const [creating, setCreating] = useState(false);
+  const [mode, setMode] = useState<'in' | 'new'>('in');
+  const creating = mode === 'new';
   const [invite, setInvite] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -15,31 +17,50 @@ export function SignIn(props: { startError: string | undefined; onSignedIn: () =
       if (creating) {
         await register(invite.trim(), username, password);
         // The invite is used up now: from here on a retry is a sign-in.
-        setCreating(false);
+        setMode('in');
       }
       await login(username, password);
       await props.onSignedIn();
     });
   };
 
-  const tab = (value: boolean, label: string) => (
-    <button type="button" className="tab" aria-pressed={creating === value} onClick={() => (setCreating(value), clear())}>
-      {label}
-    </button>
-  );
-
   return (
-    <div className="centered">
-      <main className="narrow">
-        <div className="hero">
-          <h1>MCPost</h1>
-          <span className="muted">Your mail, ready for you and your assistant</span>
+    <div className="welcome">
+      <section className="story">
+        <div className="brand">
+          <Mark size={32} />
+          <span>MCPost</span>
         </div>
-        <form className="card" onSubmit={submit}>
-          <div className="row">
-            {tab(false, 'Sign in')}
-            {tab(true, 'Create account')}
+        <h1>Your assistant drafts. You send.</h1>
+        <p>All your mailboxes in one place, with an assistant that can read and write replies but can never send one.</p>
+        {/* A picture of the idea, not real mail. */}
+        <div className="specimen" aria-hidden="true">
+          <div className="specimen-ask">
+            <Icon name="clock" />
+            Your assistant asks to send this
           </div>
+          <div className="paper">
+            <dl>
+              <dt>To</dt>
+              <dd>marco@bianchi.example</dd>
+              <dt>Subject</dt>
+              <dd className="paper-subject">Re: The walnut shelves</dd>
+            </dl>
+            <div className="paper-body">{'Hi Marco,\n\ngo ahead, with the lower shelves 2 cm deeper.'}</div>
+          </div>
+        </div>
+      </section>
+      <main className="entry">
+        <form onSubmit={submit}>
+          <Segmented
+            label="Sign in or create an account"
+            value={mode}
+            onChange={(next) => (setMode(next), clear())}
+            options={[
+              ['in', 'Sign in'],
+              ['new', 'Create account'],
+            ]}
+          />
           {creating && (
             <Field label="Invite code" hint="Ask the person who runs this server.">
               <input value={invite} onChange={(e) => setInvite(e.target.value)} required />
@@ -62,10 +83,10 @@ export function SignIn(props: { startError: string | undefined; onSignedIn: () =
           <button type="submit" className="primary" disabled={busy}>
             {creating ? 'Create account' : 'Sign in'}
           </button>
+          <a className="muted center small" href="#/admin">
+            Server admin
+          </a>
         </form>
-        <a className="muted center" href="#/admin">
-          Server admin
-        </a>
       </main>
     </div>
   );
