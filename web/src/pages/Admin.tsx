@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { admin } from '../api.js';
-import { Alert, Confirm, Field, Secret, notify, useAction, useLoad, when } from '../ui.js';
+import { Mark } from '../icons.js';
+import { Alert, Confirm, Field, Secret, Segmented, Skeleton, notify, useAction, useLoad, when } from '../ui.js';
 
 type InviteStatus = 'open' | 'used' | 'expired' | 'revoked';
 interface Invite {
@@ -58,9 +59,10 @@ export function Admin() {
       <div className="centered">
         <main className="narrow">
           <div className="hero">
+            <Mark size={40} />
             <h1>Server admin</h1>
           </div>
-          <form className="card" onSubmit={submit}>
+          <form className="panel" onSubmit={submit}>
             <Field label="Admin token" hint="The ADMIN_TOKEN set on the server. Kept only while this screen is open.">
               <input type="password" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" required />
             </Field>
@@ -86,10 +88,10 @@ function Console({ adminKey }: { adminKey: string }) {
 
   return (
     <div className="console">
-      <header className="bar">
+      <header className="page-head">
         <div>
           <h1>Server admin</h1>
-          <span className="muted">Accounts and invites. This key can’t read anyone’s mail.</span>
+          <p className="muted">Accounts and invites. This key can’t read anyone’s mail.</p>
         </div>
         <div className="row">
           <button type="button" onClick={() => (invites.reload(), users.reload())}>
@@ -101,13 +103,20 @@ function Console({ adminKey }: { adminKey: string }) {
         </div>
       </header>
       <div className="stack">
-        <div className="row" role="tablist">
-          {(['users', 'invites'] as const).map((t) => (
-            <button type="button" role="tab" key={t} aria-selected={tab === t} onClick={() => setTab(t)}>
-              {cap(t)} <span className="count">{(t === 'users' ? users.data : invites.data)?.length ?? '…'}</span>
-            </button>
-          ))}
-        </div>
+        <Segmented
+          label="Section"
+          value={tab}
+          onChange={setTab}
+          options={(['users', 'invites'] as const).map(
+            (t) =>
+              [
+                t,
+                <>
+                  {cap(t)} <span className="count">{(t === 'users' ? users.data : invites.data)?.length ?? '…'}</span>
+                </>,
+              ] as const,
+          )}
+        />
         <Alert>{invites.error ?? users.error}</Alert>
         {tab === 'users' ? (
           <Users adminKey={adminKey} users={users.data} onChange={users.reload} />
@@ -131,7 +140,7 @@ function Grouped<T, S extends string>(props: {
   const [filter, setFilter] = useState<S | 'all'>('all');
   const [grouped, setGrouped] = useState(false);
   const [search, setSearch] = useState('');
-  if (!props.items) return <p className="muted">Loading…</p>;
+  if (!props.items) return <Skeleton rows={4} label="Loading" />;
 
   const searched = props.matches && search ? props.items.filter((i) => props.matches!(i, search.toLowerCase())) : props.items;
   const shown = filter === 'all' ? searched : searched.filter((i) => props.statusOf(i) === filter);
@@ -139,9 +148,9 @@ function Grouped<T, S extends string>(props: {
   return (
     <>
       <div className="line">
-        <div className="row" role="group" aria-label="Filter by status">
+        <div className="chips" role="group" aria-label="Filter by status">
           {(['all', ...props.statuses] as (S | 'all')[]).map((s) => (
-            <button type="button" className="chip" key={s} aria-pressed={filter === s} onClick={() => setFilter(s)}>
+            <button type="button" key={s} aria-pressed={filter === s} onClick={() => setFilter(s)}>
               {cap(s)}{' '}
               <span className="count">{s === 'all' ? searched.length : searched.filter((i) => props.statusOf(i) === s).length}</span>
             </button>
@@ -189,7 +198,7 @@ function Invites(props: { adminKey: string; invites: Invite[] | undefined; users
   const nameOf = (id: string) => props.users.find((u) => u.id === id)?.username ?? 'a deleted user';
 
   return (
-    <section className="card">
+    <section className="section">
       <div className="line">
         <h2>Invites</h2>
         <button
@@ -262,7 +271,7 @@ function Users(props: { adminKey: string; users: User[] | undefined; onChange: (
   const [open, setOpen] = useState<string>();
 
   return (
-    <section className="card">
+    <section className="section">
       <h2>Users</h2>
       <Grouped
         items={props.users}
@@ -280,7 +289,7 @@ function Users(props: { adminKey: string; users: User[] | undefined; onChange: (
                     {u.username.charAt(0).toUpperCase()}
                   </span>
                   <span className="who">{u.username}</span>
-                  <span className="muted small">joined {when(u.createdAt)}</span>
+                  <span className="muted small">Joined {when(u.createdAt)}</span>
                   <span className={PILL[statusOf(u)]}>{cap(statusOf(u))}</span>
                 </button>
                 {open === u.id && <Person adminKey={props.adminKey} id={u.id} onChange={props.onChange} />}
@@ -301,7 +310,7 @@ function Person(props: { adminKey: string; id: string; onChange: () => void }) {
   const [typed, setTyped] = useState('');
   const [old, setOld] = useState(false);
   const user = detail.data;
-  if (!user) return detail.error ? <Alert>{detail.error}</Alert> : <p className="muted pad">Loading…</p>;
+  if (!user) return detail.error ? <Alert>{detail.error}</Alert> : <Skeleton rows={3} label="Loading the account" />;
 
   const live = (t: UserDetail['apiTokens'][number]) => !t.revokedAt && (!t.expiresAt || new Date(t.expiresAt) > new Date());
   const tokens = user.apiTokens.filter((t) => old || live(t));
@@ -353,9 +362,10 @@ function Person(props: { adminKey: string; id: string; onChange: () => void }) {
         <div className="item" key={m.id}>
           <div>
             <strong>{m.address}</strong>
-            <span className="muted small">
-              {cap(m.provider)}
-              {m.label ? ` · ${m.label}` : ''} · added {date(m.createdAt)}
+            <span className="meta muted small">
+              <span>{cap(m.provider)}</span>
+              {m.label && <span>{m.label}</span>}
+              <span>Added {date(m.createdAt)}</span>
             </span>
           </div>
           <span className={m.watching ? 'pill good' : 'pill'}>{m.watching ? 'Watching' : 'Not watching'}</span>
@@ -378,13 +388,15 @@ function Person(props: { adminKey: string; id: string; onChange: () => void }) {
         <div className="item" key={t.id}>
           <div>
             <strong>{t.name}</strong>
-            <span className="muted small">
-              {t.prefix}… · created {date(t.createdAt)} · {t.lastUsedAt ? `used ${date(t.lastUsedAt)}` : 'never used'}
-              {t.expiresAt ? ` · expires ${date(t.expiresAt)}` : ''}
+            <span className="meta muted small">
+              <code>{t.prefix}…</code>
+              <span>Created {date(t.createdAt)}</span>
+              <span>{t.lastUsedAt ? `Used ${date(t.lastUsedAt)}` : 'Never used'}</span>
+              {t.expiresAt && <span>Expires {date(t.expiresAt)}</span>}
             </span>
-            <span className="row">
+            <span className="scopes">
               {t.scopes.map((s) => (
-                <span className="pill" key={s}>
+                <span className="scope" key={s}>
                   {s}
                 </span>
               ))}

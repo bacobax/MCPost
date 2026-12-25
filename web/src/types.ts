@@ -16,6 +16,14 @@ export interface Summary {
   subject: string;
   date: string | null;
   seen: boolean;
+  /** The first words of the text. Untrusted, like all of the message. */
+  preview?: string;
+}
+
+/** POST /messages/organize: what moved, and what could not. */
+export interface Organized {
+  items: { newFolder: string; newUid: number | null }[];
+  errors: { error: string }[];
 }
 
 export interface Message extends Summary {

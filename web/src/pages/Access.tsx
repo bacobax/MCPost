@@ -1,29 +1,34 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { session, tabTokenId } from '../api.js';
+import { Icon } from '../icons.js';
 import type { ApiToken } from '../types.js';
-import { Alert, Confirm, Field, Page, Secret, useAction, useLoad, when } from '../ui.js';
+import { Alert, Confirm, CopyButton, Field, Notice, Page, Secret, Skeleton, useAction, useLoad, when } from '../ui.js';
 
 const SCOPES = [
-  ['mail:read', 'Read mail', 'mail:read'],
-  ['drafts:write', 'Write drafts', 'drafts:write'],
-  ['threads:read', 'Read tracked threads', 'threads:read'],
-  ['threads:write', 'Track threads', 'threads:write'],
-  ['mailboxes:write', 'Manage mailboxes', 'mailboxes:write'],
+  ['mail:read', 'Read mail', 'List, open and search messages'],
+  ['drafts:write', 'Write drafts', 'Create and edit drafts, and ask you to send them'],
+  ['threads:read', 'Read tracked conversations', 'See what you follow and its replies'],
+  ['threads:write', 'Track conversations', 'Start and stop following them'],
+  ['mailboxes:write', 'Manage mailboxes', 'Add and remove your accounts'],
   ['mail:organize', 'Organise mail', 'Mark read, archive, move, trash. Nothing is deleted for good'],
 ] as const;
 
 const active = (t: ApiToken) => !t.revokedAt && (!t.expiresAt || new Date(t.expiresAt) > new Date());
 
-export function Access() {
+export function Access({ username, onSignOut }: { username: string; onSignOut: () => void }) {
   const list = useLoad(async () => (await session<{ items: ApiToken[] }>('GET', '/me/api-tokens')).items.filter(active), 'tokens');
   const [name, setName] = useState('');
   // The LLM preset: no mailbox registration. No token can send.
   const [scopes, setScopes] = useState<string[]>(['mail:read', 'drafts:write', 'threads:read', 'threads:write']);
   const [expiry, setExpiry] = useState('');
   const [secret, setSecret] = useState<{ title: string; value: string }>();
-  const [changing, setChanging] = useState(false);
   const create = useAction();
   const row = useAction();
+  const shown = useRef<HTMLDivElement>(null);
+  // A new value is shown once, at the top of the tokens: bring it into view.
+  useEffect(() => {
+    if (secret) shown.current?.scrollIntoView({ block: 'nearest' });
+  }, [secret?.value]);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -34,107 +39,121 @@ export function Access() {
         // The end of the chosen day, in the browser's time zone.
         ...(expiry ? { expiresAt: new Date(`${expiry}T23:59:59`).toISOString() } : {}),
       });
-      setSecret({ title: 'Your new token. Shown only once.', value: res.token });
+      setSecret({ title: `Token for ${name}. Copy it now: it is shown only once.`, value: res.token });
       setName('');
       list.reload();
     });
   };
 
+  const endpoint = `${window.location.origin}/mcp`;
+  const command = `claude mcp add --transport http mcpost ${endpoint} --header "Authorization: Bearer mcp_…"`;
+
   return (
-    <Page
-      title="API access"
-      subtitle="Tokens for your scripts and AI assistants. None of them can send mail."
-      actions={
-        <button type="button" aria-pressed={changing} onClick={() => setChanging(!changing)}>
-          Change password
-        </button>
-      }
-    >
+    <Page title="API access" subtitle="Tokens for your scripts and AI assistants. None of them can send mail.">
       <div className="columns">
         <div className="stack grow">
-          {changing && <Password />}
-          <section className="card">
+          <div ref={shown}>{secret && <Secret key={secret.value} {...secret} />}</div>
+          <section className="section">
             <h2>Your tokens</h2>
             <Alert>{list.error ?? row.error}</Alert>
-            {list.data?.map((t) => {
-              const mine = t.id === tabTokenId();
-              return (
-                <div className="item" key={t.id}>
-                  <div>
-                    <strong>{mine ? `${t.name} (this tab)` : t.name}</strong>
-                    <span className="muted small">
-                      {t.prefix}… · {t.lastUsedAt ? `used ${when(t.lastUsedAt)}` : 'never used'}
-                      {t.expiresAt ? ` · expires ${when(t.expiresAt)}` : ''}
-                    </span>
-                    <span className="row">
-                      {t.scopes.map((s) => (
-                        <span className="pill" key={s}>
-                          {s}
-                        </span>
-                      ))}
-                    </span>
-                  </div>
-                  {/* This tab's own token is managed by the app: rotating it here would only break the tab. */}
-                  {!mine && (
-                    <div className="row">
-                      <Confirm
-                        label="Rotate"
-                        confirm="Replace the value"
-                        disabled={row.busy}
-                        onConfirm={() =>
-                          void row.run(async () => {
-                            const res = await session<{ token: string }>('POST', `/me/api-tokens/${t.id}/rotate`);
-                            setSecret({ title: `New value for ${t.name}. Shown only once.`, value: res.token });
-                            list.reload();
-                          })
-                        }
-                      />
-                      <Confirm
-                        label="Revoke"
-                        confirm="Revoke token"
-                        disabled={row.busy}
-                        onConfirm={() =>
-                          void row.run(async () => {
-                            await session('DELETE', `/me/api-tokens/${t.id}`);
-                            list.reload();
-                          })
-                        }
-                      />
+            {!list.data && !list.error && <Skeleton rows={3} label="Loading tokens" />}
+            <ul className="records">
+              {list.data?.map((t) => {
+                const mine = t.id === tabTokenId();
+                return (
+                  <li key={t.id}>
+                    <div className="record-main">
+                      <strong>
+                        {t.name}
+                        {mine && <span className="tag">This tab</span>}
+                      </strong>
+                      <span className="meta muted small">
+                        <code>{t.prefix}…</code>
+                        <span>{t.lastUsedAt ? `Used ${when(t.lastUsedAt)}` : 'Never used'}</span>
+                        {t.expiresAt && <span>Expires {when(t.expiresAt)}</span>}
+                      </span>
+                      <span className="scopes">
+                        {t.scopes.map((s) => (
+                          <span className="scope" key={s}>
+                            {s}
+                          </span>
+                        ))}
+                      </span>
                     </div>
-                  )}
-                </div>
-              );
-            })}
+                    {/* This tab's own token is managed by the app: rotating it here would only break the tab. */}
+                    {!mine && (
+                      <div className="row">
+                        <Confirm
+                          label="Rotate"
+                          confirm="Replace the value"
+                          disabled={row.busy}
+                          onConfirm={() =>
+                            void row.run(async () => {
+                              const res = await session<{ token: string }>('POST', `/me/api-tokens/${t.id}/rotate`);
+                              setSecret({ title: `New value for ${t.name}. Copy it now: it is shown only once.`, value: res.token });
+                              list.reload();
+                            })
+                          }
+                        />
+                        <Confirm
+                          label="Revoke"
+                          confirm="Revoke token"
+                          disabled={row.busy}
+                          onConfirm={() =>
+                            void row.run(async () => {
+                              await session('DELETE', `/me/api-tokens/${t.id}`);
+                              list.reload();
+                            })
+                          }
+                        />
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
           </section>
-          <section className="card">
-            <h2>Connect an assistant (MCP)</h2>
-            <span>Point your MCP client at this address and give it a token from the list.</span>
-            <code>
-              {window.location.origin}/mcp
-              <br />
-              Authorization: Bearer mcp_…
-            </code>
+          <section className="section">
+            <h2>Connect an assistant</h2>
+            <p className="muted">Create a token, then give your MCP client this address. For Claude Code, run this with your token in place of mcp_…</p>
+            <code>{command}</code>
+            <div className="row">
+              <CopyButton value={command} label="Copy command" />
+              <CopyButton value={endpoint} label="Copy address" />
+            </div>
+          </section>
+          <Password />
+          <section className="section">
+            <h2>Signed in as {username}</h2>
+            <div>
+              <button type="button" onClick={onSignOut}>
+                <Icon name="signout" />
+                Sign out
+              </button>
+            </div>
           </section>
         </div>
-        <form className="card side" onSubmit={submit}>
+        <form className="panel side" onSubmit={submit}>
           <h2>New token</h2>
           <Field label="Name">
-            <input value={name} maxLength={64} onChange={(e) => setName(e.target.value)} required />
+            <input value={name} maxLength={64} placeholder="Claude on my laptop" onChange={(e) => setName(e.target.value)} required />
           </Field>
-          {SCOPES.map(([scope, title, hint]) => (
-            <label className="check" key={scope}>
-              <input
-                type="checkbox"
-                checked={scopes.includes(scope)}
-                onChange={(e) => setScopes(e.target.checked ? [...scopes, scope] : scopes.filter((s) => s !== scope))}
-              />
-              <span>
-                <strong>{title}</strong>
-                <br />
-                <small className="muted">{hint}</small>
-              </span>
-            </label>
-          ))}
+          <fieldset>
+            <legend>What it may do</legend>
+            {SCOPES.map(([scope, title, hint]) => (
+              <label className="check" key={scope}>
+                <input
+                  type="checkbox"
+                  checked={scopes.includes(scope)}
+                  onChange={(e) => setScopes(e.target.checked ? [...scopes, scope] : scopes.filter((s) => s !== scope))}
+                />
+                <span>
+                  <strong>{title}</strong>
+                  <small className="muted">{hint}</small>
+                </span>
+              </label>
+            ))}
+          </fieldset>
           <Field label="Expires (optional)">
             <input type="date" value={expiry} onChange={(e) => setExpiry(e.target.value)} />
           </Field>
@@ -142,7 +161,6 @@ export function Access() {
           <button type="submit" className="primary" disabled={create.busy || scopes.length === 0}>
             Create token
           </button>
-          {secret && <Secret key={secret.value} {...secret} />}
         </form>
       </div>
     </Page>
@@ -150,6 +168,7 @@ export function Access() {
 }
 
 function Password() {
+  const [open, setOpen] = useState(false);
   const [currentPassword, setCurrent] = useState('');
   const [newPassword, setNew] = useState('');
   const [done, setDone] = useState(false);
@@ -167,23 +186,34 @@ function Password() {
   };
 
   return (
-    <form className="card" onSubmit={submit}>
-      <h2>Change password</h2>
-      <Field label="Current password">
-        <input type="password" value={currentPassword} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" required />
-      </Field>
-      <Field label="New password" hint="At least 12 characters. Signs out your other sessions; API tokens keep working.">
-        <input type="password" value={newPassword} onChange={(e) => setNew(e.target.value)} autoComplete="new-password" minLength={12} required />
-      </Field>
-      <Alert>{action.error}</Alert>
-      {done && (
-        <div className="notice" role="status">
-          Password changed.
+    <section className="section">
+      <h2>Password</h2>
+      {!open ? (
+        <div>
+          <button type="button" onClick={() => setOpen(true)}>
+            Change password
+          </button>
         </div>
+      ) : (
+        <form className="stack narrow-form" onSubmit={submit}>
+          <Field label="Current password">
+            <input type="password" value={currentPassword} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" required />
+          </Field>
+          <Field label="New password" hint="At least 12 characters. Signs out your other sessions; API tokens keep working.">
+            <input type="password" value={newPassword} onChange={(e) => setNew(e.target.value)} autoComplete="new-password" minLength={12} required />
+          </Field>
+          <Alert>{action.error}</Alert>
+          {done && <Notice tone="good" title="Password changed." />}
+          <div className="row">
+            <button type="submit" className="primary" disabled={action.busy}>
+              Change password
+            </button>
+            <button type="button" className="quiet" onClick={() => setOpen(false)}>
+              Close
+            </button>
+          </div>
+        </form>
       )}
-      <button type="submit" className="primary" disabled={action.busy}>
-        Change password
-      </button>
-    </form>
+    </section>
   );
 }
