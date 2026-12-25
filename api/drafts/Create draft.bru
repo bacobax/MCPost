@@ -5,14 +5,14 @@ meta {
 }
 
 post {
-  url: {{baseUrl}}/mailboxes/6b296385b52c7e7458708b31/drafts
+  url: {{baseUrl}}/mailboxes/{{mailboxId}}/drafts
   body: json
   auth: inherit
 }
 
 body:json {
   {
-    "to": ["bacobas@gmail.com"],
+    "to": ["{{recipientAddress}}"],
     "subject": "Hello",
     "text": "Draft body",
     "saveToProvider": false

@@ -1,47 +1,104 @@
 # MCPost
 
-A multi-user email server built with Fastify. It reads mail over IMAP, writes drafts, and tracks conversation threads. It has a REST API and an MCP endpoint for LLMs. The full design is in [SPEC.md](SPEC.md).
+**An email server built for AI assistants: they can read your mail and write drafts, but they can never press Send.**
 
-**Status: all ten steps of the build order are done.** Each route's behaviour is written as a comment above its handler in `src/routes/`. Working: the database connection, `GET /health`, rate limiting, the shared error format (SPEC §9), the admin token check, the admin routes for invites and users (SPEC §1.2), registration, login, refresh and logout (SPEC §1.2, §1.3), the account routes: profile, password change and API token management (SPEC §1.3, §1.4), the API token check for mail routes (SPEC §1.4), and mailboxes for **Gmail**, **Aruba** and **iCloud** (SPEC §2, §3). Reading mail (`GET /messages`, `/mailboxes/:id/messages…`, SPEC §4) works too, with search, batch read, conversations and folder listing. Drafts work too, and sending them takes the signed-in user: no API token can send (SPEC §5). Tracking conversations (`/threads`, SPEC §6) works too, and the watcher adds new mail to tracked threads as it arrives (SPEC §6.4). The MCP endpoint (SPEC §8) offers the same features to an LLM, which can ask for a draft to be sent but can't send it. Mail can be marked, archived, moved and trashed with the `mail:organize` scope, which the LLM preset leaves out (SPEC §4.3), and attachments can be downloaded and put on drafts (SPEC §4.4, §5.2). Over MCP the assistant can read text files, pictures and the text of PDFs (SPEC §8), and an assistant that can run commands can put a file from your computer on a draft through a one-time upload link (SPEC §5.3), then give you a link that opens the draft for you to send.
+MCPost connects several mailboxes (Gmail, iCloud, Aruba) over IMAP/SMTP and exposes them two ways: a REST API with a small web app for people, and an [MCP](https://modelcontextprotocol.io) endpoint for LLMs. The LLM gets fewer rights than the human by design.
 
-## Setup
+> Built with Fastify, TypeScript, MongoDB and React. About 8,000 lines of server code, 390 automated tests, and a [specification](SPEC.md) that the code and tests cite section by section.
+
+## What it does
+
+- **Read:** search, batch-read and follow conversations across mailboxes; download attachments; read the text of PDFs.
+- **Write:** create, edit, reply to and forward drafts, attach files (including from the user's computer through a one-time upload link).
+- **Track:** follow a conversation thread; a background watcher adds new replies as they arrive.
+- **Organise:** mark, archive, move and trash mail (never delete for good). Off by default for LLM tokens.
+- **Send:** only the signed-in human can send. An LLM calls `request_send`, gets a review link, and the user checks and presses Send.
+
+## How it is built
+
+```mermaid
+flowchart LR
+  subgraph Clients
+    H[Person<br/>web app / REST]
+    L[LLM<br/>MCP client]
+    A[Admin<br/>invites and users]
+  end
+
+  H -- "session JWT" --> ME["/me, /auth"]
+  H -- "API token + scope" --> MAIL["Mail routes<br/>mailboxes, messages,<br/>drafts, threads"]
+  L -- "LLM-preset API token" --> MCP["/mcp<br/>stateless tools"]
+  A -- "admin token" --> ADM["/admin"]
+
+  MCP --> SVC
+  MAIL --> SVC
+  ME --> SVC
+  ADM --> SVC
+
+  SVC["Services<br/>auth, messages, drafts,<br/>threads, watcher"] --> REPO["Repositories"]
+  REPO --> DB[("MongoDB<br/>passwords encrypted<br/>AES-256-GCM")]
+  SVC --> IMAP["IMAP / SMTP<br/>Gmail, iCloud, Aruba"]
+```
+
+Each credential type is accepted in exactly one place, and each route plugin has its own guard, so a token cannot leak into another tier. Handlers stay thin; business rules live in `services/`, and all database access in `repositories/`.
+
+## Design decisions worth knowing
+
+| Decision | Why |
+|---|---|
+| **No API token can send mail.** Sending needs a login session. | A hijacked or confused LLM can draft but never send. |
+| **Email content is wrapped in random "untrusted data" markers** in every MCP result ([`src/mcp/untrusted.ts`](src/mcp/untrusted.ts)). | Prompt injection through an email body is the main risk of giving an LLM a mailbox. |
+| **The admin token is refused on `/mcp` and on user routes.** No admin action exists as an MCP tool. | The most powerful credential is unreachable from the LLM side. |
+| **Tokens carry scopes; the LLM preset leaves out mailbox registration and organising.** | Least privilege: read, draft and track only. |
+| **Mailbox app passwords are encrypted at rest** (AES-256-GCM); logins and token comparisons are constant-time. | A database leak alone does not expose mailboxes. |
+| **Every service is injectable** (`buildApp(config, { mailReader, mailWriter, ... })`). | Tests run the whole app with fake mail servers and a throwaway MongoDB; no real mailbox is ever contacted. |
+| **A spec first.** [SPEC.md](SPEC.md) is the source of truth and was built step by step (steps 0 to 10, each with tests). | Behaviour is written down before it is coded, and tests cite the section they check. |
+
+## Quick start
+
+Requires Node 24 or newer and MongoDB.
 
 ```bash
 npm install
-cp .env.example .env   # then fill in ADMIN_TOKEN and JWT_SECRET (openssl rand -base64 48) and CREDENTIALS_KEY (openssl rand -base64 32)
+cp .env.example .env      # fill ADMIN_TOKEN, JWT_SECRET, CREDENTIALS_KEY (commands are in the file)
+mongod --dbpath ./.data/db --bind_ip 127.0.0.1
+npm run dev               # http://127.0.0.1:3000
+npm run build:web         # optional: the web app, served at /app/
 ```
-
-## Scripts
 
 | Command | What it does |
 |---|---|
-| `npm run dev` | Start the server with reload on change (http://127.0.0.1:3000) |
-| `npm test` | Run the automated tests (Vitest + `app.inject`, with their own throwaway database) |
-| `npm run typecheck` | Check types |
-| `npm run build` / `npm start` | Compile to `dist/` and run it |
-| `npm run api:test` | Run the Bruno collection against the running server |
+| `npm test` | Runs about 390 tests (Vitest, `app.inject`) against a throwaway MongoDB |
+| `npm run typecheck` | Type-checks `src` and `test` |
+| `npm run api:test` | Runs the Bruno API collection against a running server |
 
-## Layout
+To try the MCP endpoint, use `npx @modelcontextprotocol/inspector` with the Streamable HTTP transport, the URL `http://127.0.0.1:3000/mcp` and an LLM API token.
+
+## Project layout
 
 ```
 src/
-  app.ts            builds the app; one plugin per credential tier
-  server.ts         entry point
-  config.ts         environment validation (zod)
-  plugins/          MongoDB connection, rate limiting
-  db/collections.ts collection document types and indexes (SPEC §10)
-  repositories/     all database access (invites, users, sessions, …)
-  services/         business logic (auth.ts: register, login, refresh, logout, session check, password change)
-  lib/errors.ts     shared error format (SPEC §9.1)
-  auth/guards.ts    one auth guard per tier (the API token guard is still a placeholder)
-  auth/scopes.ts    API token scopes and the LLM preset
-  routes/           admin, auth, me, mail/{mailboxes,messages,drafts,threads}, mcp
-test/               Vitest tests
-api/                Bruno collection
-scripts/bru.mjs     command-line runner for the Bruno collection
+  app.ts            builds the app (one plugin per credential tier)
+  routes/           admin, auth, me, mail/{mailboxes,messages,drafts,threads}, mcp, uploads
+  services/         business logic: auth, messages, drafts, threads, watcher
+  repositories/     all database access
+  mcp/              MCP tools and the untrusted-content wrapper
+  auth/             guards and token scopes
+  providers/        Gmail, iCloud and Aruba server settings
+test/               Vitest suites (auth matrix, MCP, drafts, watcher, IMAP reader, ...)
+api/                Bruno collection: the API docs and an end-to-end check
+web/                React + Vite web app
+SPEC.md             the full design
 ```
 
-## Web app
+## Status
+
+All ten steps of the build order are done. Reading mail has been used from Claude against a real Gmail account; Aruba and iCloud are covered by tests but not yet tried against real accounts.
+
+---
+
+# Reference
+
+### Web app
 
 ```bash
 npm run build:web        # installs web/ and builds it to web/dist
@@ -50,13 +107,13 @@ npm run dev              # then open http://localhost:3000/app/
 
 The server serves `web/dist` under `/app/` when it exists (restart after the first build). While working on the UI, `npm --prefix web run dev` reloads on save and forwards API calls to port 3000. The sign-in cookie is `Secure`: browsers accept it on `localhost`, but over a network you need HTTPS, and Safari needs it even on `localhost`.
 
-## Bruno
+### Bruno
 
 Open `api/` as a collection in the Bruno app and select the **local** environment. The `.bru` files are shared on purpose (they are the API documentation and the test suite behind `npm run api:test`), so keep your own values out of them: don't type a real username, password or invite code into a request body or into `local`. For personal values, clone `local` into an environment named **personal** (`api/environments/personal.bru`, git-ignored) and select that one. Tokens and passwords are *secret* variables: their values stay on your machine, never in these files. For local development, set `adminToken` to the `ADMIN_TOKEN` value from `.env`.
 
 `npm run api:test` fills `adminToken` from `.env` by itself. Other secrets can be passed as `BRU_<name>`, for example `BRU_apiToken=mcp_… npm run api:test`. Results are saved to `api/reports/last-run.json`.
 
-### Trying a real mailbox
+#### Trying a real mailbox
 
 The automated checks never contact a mail provider. To confirm that a real mailbox can be registered (this logs in to Gmail, Aruba or iCloud over IMAP and SMTP), do it yourself with your own credentials:
 
@@ -75,7 +132,7 @@ npx @modelcontextprotocol/inspector
 
 Choose the **Streamable HTTP** transport, the URL `http://127.0.0.1:3000/mcp`, and add the header `Authorization: Bearer mcp_…` with an LLM token (Bruno: Me / Create LLM API token). If Inspector connects from the browser itself instead of through its proxy, the server refuses it (`403`).
 
-## Deployment
+### Deployment
 
 The `Dockerfile` builds the API and the web app into one image. It needs an always-on host, **one** instance only, and MongoDB (SPEC §12).
 
@@ -92,7 +149,7 @@ Before putting it on the internet:
 - `ADMIN_ROUTES_ENABLED=false` once your invites are made, or block `/admin` at the proxy.
 - Reading has been used from Claude against a real Gmail account. Not yet tried against a real Aruba or iCloud account, or MCP Inspector.
 
-### Vercel (watcher off)
+#### Vercel (watcher off)
 
 [vercel.json](vercel.json) deploys the server and web app as one Vercel Function, entered through [server.js](server.js). The watcher needs a process that stays up, so it is off here: tracked threads don't gain new replies on their own. You need a hosted MongoDB (e.g. Atlas) that accepts connections from Vercel.
 
@@ -111,7 +168,7 @@ Vercel limits request and response bodies to 4.5 MB by default: downloading a la
 
 Rate limits are counted in memory, so each running copy counts on its own. [.vercelignore](.vercelignore) lists the only files uploaded.
 
-## Database
+### Database
 
 MongoDB. The server connects at startup and refuses to start if the database can't be reached. In development, run it locally (data in `.data/db/`, git-ignored):
 
