@@ -21,12 +21,13 @@ import {
 /**
  * Drafts — SPEC §5. Auth: API token (guard in ./index.ts). The logic is in src/services/drafts.ts.
  *
- * No API token can send. These routes write drafts and ask for one to be sent; sending itself is
- * POST /me/drafts/:id/send, with the user's login session (src/routes/me.ts).
+ * These routes write drafts and ask for one to be sent. Sending is for a token the user gave that right (§5.5);
+ * the user's own is POST /me/drafts/:id/send, with the login session (src/routes/me.ts).
  * Draft shape: { id, mailboxId, to, cc, bcc, subject, text, inReplyTo, references, savedToProvider,
- *                status: 'draft' | 'sent', updatedAt, rev, sendRequestedAt, replyToDiffers,
+ *                status: 'draft' | 'sent', updatedAt, rev, sendRequestedAt, sendUncertain, replyToDiffers,
  *                attachments: [{ id, filename, contentType, size }], rendered }
- *   `rev` goes up with every change; `sendRequestedAt` is set while the user is asked to send it.
+ *   `rev` goes up with every change; `sendRequestedAt` is set while the user is asked to send it;
+ *   `sendUncertain` = a send was never confirmed, so it may be out already.
  *   `rendered` = the draft as ready-to-copy text (headers + body).
  * What a draft may contain is in src/lib/mail-input.ts, shared with the MCP tools.
  */
@@ -46,6 +47,7 @@ const draftView = z.object({
   updatedAt: z.string(),
   rev: z.number(),
   sendRequestedAt: z.string().nullable(),
+  sendUncertain: z.boolean(),
   replyToDiffers: z.boolean(),
   attachments: z.array(z.object({ id: z.string(), filename: z.string(), contentType: z.string(), size: z.number() })),
   rendered: z.string(),
@@ -201,7 +203,7 @@ export const draftRoutes: FastifyPluginAsyncZod = async (app) => {
 
   /**
    * POST /drafts/:id/send-request — ask the user to send this draft. Sends nothing.  §5
-   * The draft then waits in the web app, where only the user's login can send it
+   * The draft then waits in the web app, where the user sends it or declines
    * (POST /me/drafts/:id/send). Any later change to the draft withdraws the request.
    * 200: Draft (with sendRequestedAt)     Already sent or being sent → 409 draft_not_sendable.
    */
@@ -219,6 +221,33 @@ export const draftRoutes: FastifyPluginAsyncZod = async (app) => {
     '/drafts/:id/send-request',
     { ...write, schema: { params: idParams, response: { 200: draftView } } },
     async (request) => svc().cancelSendRequest(apiTokenContext(request).user.id, toObjectId(request.params.id)),
+  );
+
+  /**
+   * POST /drafts/:id/send — send a draft with a token the user allowed to send.  §5.5
+   * Scope: drafts:write, and the token's `sendTo` is not 'none', else 403 send_not_allowed.
+   * Body: { rev }   the revision that was read; a draft changed since → 409 draft_changed.
+   * 200: { id, status: 'sent', messageId }
+   * 403 recipient_not_approved ({ recipients }): the token sends only to approved recipients, and these are not.
+   * 429 rate_limited (per minute) or send_limit (per day). 409 draft_not_sendable: sent, or being sent.
+   * 502 send_unconfirmed: it may have gone out; from then on no token can send this draft (409 send_unconfirmed).
+   * Other provider errors as POST /me/drafts/:id/send: nothing was sent.
+   */
+  app.post(
+    '/drafts/:id/send',
+    {
+      config: { scope: 'drafts:write' as const, sends: true },
+      preHandler: (request: FastifyRequest, reply: FastifyReply) => app.limitTokenSend(request, reply),
+      schema: {
+        params: idParams,
+        body: z.object({ rev: draftRev }).strict(),
+        response: { 200: z.object({ id: z.string(), status: z.literal('sent'), messageId: z.string() }) },
+      },
+    },
+    async (request) => {
+      const { user, token } = apiTokenContext(request);
+      return svc().sendByToken(user.id, toObjectId(request.params.id), request.body.rev, token);
+    },
   );
 
   /**

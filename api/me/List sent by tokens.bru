@@ -1,0 +1,26 @@
+meta {
+  name: List sent by tokens
+  type: http
+  seq: 13
+}
+
+get {
+  url: {{baseUrl}}/me/send-log
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("has items", function () {
+    expect(res.getBody().items).to.be.an("array");
+  });
+}
+
+docs {
+  GET /me/send-log — SPEC §5.5
+
+  Session only. What the user's tokens sent, newest first. Query: limit (1–200, default 50).
+}

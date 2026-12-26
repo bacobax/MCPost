@@ -7,14 +7,16 @@ import { contactFields, contactQuery, MAX_CONTACTS_LISTED } from '../../lib/mail
 /**
  * Contacts — SPEC §5.4. Auth: API token (guard in ./index.ts). The logic is in src/services/contacts.ts.
  *
- * One entry per name and user: { id, name, email, createdAt, updatedAt }. An address may have several names.
- * Being a contact gives no permission: it does not affect who mail can be sent to.
+ * One entry per name and user: { id, name, email, approved, createdAt, updatedAt }. An address may have several names.
+ * Being a contact gives no permission. `approved` only shows whether the user put the address on their list of
+ * approved recipients (/me/recipients, §5.5), which no token can change.
  */
 
 const contact = z.object({
   id: z.string(),
   name: z.string(),
   email: z.string(),
+  approved: z.boolean(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

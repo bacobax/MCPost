@@ -32,7 +32,7 @@ export function SignIn(props: { startError: string | undefined; onSignedIn: () =
           <span>MCPost</span>
         </div>
         <h1>Your assistant drafts. You send.</h1>
-        <p>All your mailboxes in one place, with an assistant that can read and write replies but can never send one.</p>
+        <p>All your mailboxes in one place, with an assistant that reads, writes replies and leaves the sending to you, unless you allow it.</p>
         {/* A picture of the idea, not real mail. */}
         <div className="specimen" aria-hidden="true">
           <div className="specimen-ask">

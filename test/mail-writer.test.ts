@@ -84,6 +84,52 @@ describe('imapMailWriter.send (real SMTP, local server)', () => {
     expect(await fail(imapMailWriter.send(access(), { raw, envelopeTo: ['reject@example.test'] }))).toMatchObject({ statusCode: 422, code: 'send_rejected' });
   });
 
+  /** A server that logs anyone in and then stops answering, or hangs up, at the given step, or refuses the message with a 4xx. */
+  async function breaksAt(step: 'AUTH' | 'MAIL' | 'end of message' | '4xx'): Promise<{ code: string | undefined; statusCode: number | undefined }> {
+    const srv = net.createServer((socket) => {
+      socket.on('error', () => {});
+      let inData = false;
+      let text = '';
+      socket.write('220 test ESMTP\r\n');
+      socket.on('data', (chunk) => {
+        text += chunk.toString('latin1');
+        if (inData) {
+          if (!text.endsWith('\r\n.\r\n')) return;
+          if (step === '4xx') socket.write('451 try later\r\n');
+          else socket.destroy();
+          return;
+        }
+        for (let end = text.indexOf('\r\n'); end >= 0 && !inData; end = text.indexOf('\r\n')) {
+          const line = text.slice(0, end).toUpperCase();
+          text = text.slice(end + 2);
+          if (line.startsWith(step)) return void socket.destroy();
+          if (line.startsWith('EHLO')) socket.write('250-test\r\n250 AUTH PLAIN\r\n');
+          else if (line.startsWith('AUTH')) socket.write('235 ok\r\n');
+          else if (line.startsWith('DATA')) {
+            inData = true;
+            socket.write('354 go on\r\n');
+          } else socket.write('250 ok\r\n');
+        }
+      });
+    }).listen(0, '127.0.0.1');
+    await new Promise((r) => srv.once('listening', r));
+    try {
+      const err = await fail(imapMailWriter.send(access(PASSWORD, (srv.address() as AddressInfo).port), { raw: await renderForSend(draft), envelopeTo: ['bob@example.test'] }));
+      return { code: err?.code, statusCode: err?.statusCode };
+    } finally {
+      await new Promise((r) => srv.close(r));
+    }
+  }
+
+  it('§5.5 a connection lost after the message was handed over is send_unconfirmed; before that it is not sent', async () => {
+    expect(await breaksAt('end of message')).toEqual({ code: 'send_unconfirmed', statusCode: 502 });
+    // Nothing left here, but nodemailer has already opened the message: the careful answer is the same.
+    expect(await breaksAt('MAIL')).toEqual({ code: 'send_unconfirmed', statusCode: 502 });
+    // A refusal is an answer: not sent, so it may be tried again.
+    expect(await breaksAt('4xx')).toEqual({ code: 'mail_server_unreachable', statusCode: 502 });
+    expect(await breaksAt('AUTH')).toMatchObject({ code: expect.not.stringMatching('send_unconfirmed') });
+  });
+
   it('an unreachable server is a fixed 502 that never echoes the password', async () => {
     const srv = net.createServer().listen(0, '127.0.0.1');
     await new Promise((r) => srv.once('listening', r));

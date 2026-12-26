@@ -1,0 +1,35 @@
+meta {
+  name: Approve recipient
+  type: http
+  seq: 10
+}
+
+post {
+  url: {{baseUrl}}/me/recipients
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "email": "marco@example.test"
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 201 || res.getStatus() === 200) {
+    bru.setVar("recipientId", res.getBody().id);
+  }
+}
+
+tests {
+  test("returns 201", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+}
+
+docs {
+  POST /me/recipients — SPEC §5.5
+
+  Session only. 201, or 200 if it was already approved. Tokens with sendTo "approved" may then send there. Saves `recipientId`.
+}

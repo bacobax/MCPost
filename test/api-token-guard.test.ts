@@ -184,6 +184,7 @@ describe('requireApiToken', () => {
       ['PATCH', '/drafts/0123456789abcdef01234567', 'drafts:write'],
       ['DELETE', '/drafts/0123456789abcdef01234567', 'drafts:write'],
       ['POST', '/drafts/0123456789abcdef01234567/send-request', 'drafts:write'],
+      ['POST', '/drafts/0123456789abcdef01234567/send', 'drafts:write'],
       ['DELETE', '/drafts/0123456789abcdef01234567/send-request', 'drafts:write'],
       ['POST', '/mailboxes/0123456789abcdef01234567/messages/42/reply', 'drafts:write'],
       ['POST', '/mailboxes/0123456789abcdef01234567/messages/42/reply', 'mail:read'],

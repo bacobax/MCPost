@@ -42,7 +42,7 @@ describe('admin delete and user detail', () => {
     const c = collections(app.mongo.db);
     const userId = new ObjectId(id);
     const counts = await Promise.all(
-      [c.sessions, c.apiTokens, c.mailboxes, c.drafts, c.contacts, c.threads, c.threadMessages, c.watchState].map((x) =>
+      [c.sessions, c.apiTokens, c.mailboxes, c.drafts, c.contacts, c.recipients, c.sendCounts, c.sendLog, c.threads, c.threadMessages, c.watchState].map((x) =>
         x.countDocuments({ userId } as never),
       ),
     );
@@ -73,6 +73,17 @@ describe('admin delete and user detail', () => {
     for (const { auth } of [ben, cat]) {
       const res = await app.inject({ method: 'PUT', url: '/contacts', headers: auth, payload: { name: 'Dan', email: 'dan@example.com' } });
       expect(res.statusCode).toBe(201);
+    }
+    for (const { id, session } of [ben, cat]) {
+      const userId = new ObjectId(id);
+      const headers = { authorization: `Bearer ${session.accessToken}` };
+      expect((await app.inject({ method: 'POST', url: '/me/recipients', headers, payload: { email: 'dan@example.com' } })).statusCode).toBe(201);
+      const c = collections(app.mongo.db);
+      await c.sendCounts.insertOne({ _id: new ObjectId(), userId, day: '2026-01-01', count: 1, expiresAt: new Date(Date.now() + 86_400_000) });
+      await c.sendLog.insertOne({
+        _id: new ObjectId(), userId, tokenId: new ObjectId(), draftId: new ObjectId(), from: 'a@example.com', to: [], cc: [], bcc: [],
+        subject: '', attachments: [], at: new Date(), outcome: 'sent',
+      });
     }
     const before = await documentsOf(cat.id);
 

@@ -35,15 +35,17 @@ tests {
     expect(body.id).to.match(/^[a-f0-9]{24}$/);
     expect(body.scopes).to.have.members(["mail:read", "drafts:write", "threads:read", "threads:write", "mailboxes:write", "mail:organize", "contacts:read", "contacts:write"]);
     expect(body.expiresAt).to.equal(null);
+    // No preset lets a token send.
+    expect(body.sendTo).to.equal("none");
   });
 }
 
 docs {
   POST /me/api-tokens — SPEC §1.4
 
-  Body: { name, scopes? | preset?: "llm" | "full", expiresAt? } — exactly one of scopes / preset.
+  Body: { name, scopes? | preset?: "llm" | "full", sendTo?: "none" | "approved" | "anyone", expiresAt? } — exactly one of scopes / preset.
   This one is the "full" preset: the Mailboxes, Messages, Drafts, Threads, Contacts and MCP folders use it (`apiToken`).
-  201 { id, name, scopes, expiresAt, token }. `token` ("mcp_…") is shown once; only its hash is stored.
+  201 { id, name, scopes, sendTo, expiresAt, token }. `token` ("mcp_…") is shown once; only its hash is stored.
   The post-response script saves `apiTokenId` and `apiToken` as runtime variables.
   No scopes and no preset, both, an unknown scope, or an expiry in the past → 400.
 }

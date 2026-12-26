@@ -364,6 +364,7 @@ describe('/me', () => {
           id: expect.stringMatching(/^[a-f0-9]{24}$/),
           name: 'claude',
           scopes: [...LLM_PRESET],
+          sendTo: 'none',
           expiresAt: null,
           token: expect.stringMatching(/^mcp_[A-Za-z0-9_-]{43}$/),
         });
@@ -438,6 +439,7 @@ describe('/me', () => {
           id: a.id,
           name: 'first',
           scopes: [...LLM_PRESET],
+          sendTo: 'none',
           prefix: a.token.slice(0, 8),
           createdAt: expect.any(String),
           lastUsedAt: null,

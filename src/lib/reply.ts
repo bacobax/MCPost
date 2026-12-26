@@ -4,7 +4,7 @@ import type { MessageFull } from '../services/mail-reader.js';
 /**
  * What the server fills in for a reply or a forward — SPEC §5.1. Everything it takes comes from an
  * email, which anyone may have written: addresses are checked like typed ones, header text is kept to
- * one line, and nothing goes out without the user reading it.
+ * one line, and nothing here sends.
  */
 
 /** The longest draft text (the same limit as for a typed draft). */

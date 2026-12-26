@@ -62,6 +62,8 @@ export interface Draft {
   rev: number;
   /** Set while an assistant is asking for the draft to be sent. */
   sendRequestedAt: string | null;
+  /** A send was never confirmed: the message may be out already. */
+  sendUncertain: boolean;
   /** A reply going to a Reply-To address other than the sender's. */
   replyToDiffers: boolean;
   attachments: { id: string; filename: string; contentType: string; size: number }[];
@@ -72,6 +74,30 @@ export interface Contact {
   id: string;
   name: string;
   email: string;
+  /** Tokens limited to approved recipients may send here. */
+  approved: boolean;
+}
+
+/** Who a token may send mail to. */
+export type SendTo = 'none' | 'approved' | 'anyone';
+
+export interface Recipient {
+  id: string;
+  email: string;
+}
+
+/** GET /me/send-log */
+export interface SentByToken {
+  id: string;
+  tokenName: string;
+  from: string;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  attachments: string[];
+  at: string;
+  outcome: 'sent' | 'failed' | 'unknown';
 }
 
 /** PUT /contacts: `previousEmail` is the address the save replaced. */
@@ -84,6 +110,7 @@ export interface ApiToken {
   id: string;
   name: string;
   scopes: string[];
+  sendTo: SendTo;
   prefix: string;
   lastUsedAt: string | null;
   expiresAt: string | null;

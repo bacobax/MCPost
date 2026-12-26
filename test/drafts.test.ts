@@ -437,7 +437,7 @@ describe('drafts', () => {
     });
   });
 
-  describe('only the user can send', () => {
+  describe('asking the user to send', () => {
     async function drafted(name: string) {
       const u = await user(name);
       const box = await mailbox(u.headers);
@@ -445,10 +445,12 @@ describe('drafts', () => {
       return { u, box, d };
     }
 
-    it('no API token sends: not on the session route, and the old route is gone', async () => {
+    it('a token that was not given the right to send cannot, on either route', async () => {
       const { u, d } = await drafted('tina');
       expect((await app.inject({ method: 'POST', url: `/me/drafts/${d.id}/send`, headers: u.headers, payload: { rev: 0 } })).statusCode).toBe(401);
-      expect((await call(u.headers, 'POST', `/drafts/${d.id}/send`)).statusCode).toBe(404);
+      const res = await call(u.headers, 'POST', `/drafts/${d.id}/send`, { rev: 0 });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error).toBe('send_not_allowed');
       expect(sent).toHaveLength(0);
     });
 

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { session, tabTokenId } from '../api.js';
 import { Icon } from '../icons.js';
-import type { ApiToken } from '../types.js';
+import type { ApiToken, SendTo } from '../types.js';
 import { Alert, Confirm, CopyButton, Field, Notice, Page, Secret, Skeleton, useAction, useLoad, when } from '../ui.js';
+import { Recipients, SEND_CHOICES, SendLog, SendTag } from './Sending.js';
 
 const SCOPES = [
   ['mail:read', 'Read mail', 'List, open and search messages'],
@@ -20,8 +21,9 @@ const active = (t: ApiToken) => !t.revokedAt && (!t.expiresAt || new Date(t.expi
 export function Access({ username, onSignOut }: { username: string; onSignOut: () => void }) {
   const list = useLoad(async () => (await session<{ items: ApiToken[] }>('GET', '/me/api-tokens')).items.filter(active), 'tokens');
   const [name, setName] = useState('');
-  // The LLM preset: no mailbox registration. No token can send.
+  // The LLM preset: no mailbox registration.
   const [scopes, setScopes] = useState<string[]>(['mail:read', 'drafts:write', 'threads:read', 'threads:write', 'contacts:read', 'contacts:write']);
+  const [sendTo, setSendTo] = useState<SendTo>('none');
   const [expiry, setExpiry] = useState('');
   const [secret, setSecret] = useState<{ title: string; value: string }>();
   const create = useAction();
@@ -38,11 +40,14 @@ export function Access({ username, onSignOut }: { username: string; onSignOut: (
       const res = await session<{ token: string }>('POST', '/me/api-tokens', {
         name,
         scopes,
+        sendTo,
         // The end of the chosen day, in the browser's time zone.
         ...(expiry ? { expiresAt: new Date(`${expiry}T23:59:59`).toISOString() } : {}),
       });
       setSecret({ title: `Token for ${name}. Copy it now: it is shown only once.`, value: res.token });
       setName('');
+      // Never carried over to the next token by accident.
+      setSendTo('none');
       list.reload();
     });
   };
@@ -51,7 +56,7 @@ export function Access({ username, onSignOut }: { username: string; onSignOut: (
   const command = `claude mcp add --transport http mcpost ${endpoint} --header "Authorization: Bearer mcp_…"`;
 
   return (
-    <Page title="API access" subtitle="Tokens for your scripts and AI assistants. None of them can send mail.">
+    <Page title="API access" subtitle="Tokens for your scripts and AI assistants. You choose what each may do, and whether it can send.">
       <div className="columns">
         <div className="stack grow">
           <div ref={shown}>{secret && <Secret key={secret.value} {...secret} />}</div>
@@ -68,6 +73,7 @@ export function Access({ username, onSignOut }: { username: string; onSignOut: (
                       <strong>
                         {t.name}
                         {mine && <span className="tag">This tab</span>}
+                        <SendTag sendTo={t.sendTo} />
                       </strong>
                       <span className="meta muted small">
                         <code>{t.prefix}…</code>
@@ -115,6 +121,8 @@ export function Access({ username, onSignOut }: { username: string; onSignOut: (
               })}
             </ul>
           </section>
+          <Recipients />
+          <SendLog />
           <section className="section">
             <h2>Connect an assistant</h2>
             <p className="muted">Create a token, then give your MCP client this address. For Claude Code, run this with your token in place of mcp_…</p>
@@ -147,7 +155,11 @@ export function Access({ username, onSignOut }: { username: string; onSignOut: (
                 <input
                   type="checkbox"
                   checked={scopes.includes(scope)}
-                  onChange={(e) => setScopes(e.target.checked ? [...scopes, scope] : scopes.filter((s) => s !== scope))}
+                  onChange={(e) => {
+                    setScopes(e.target.checked ? [...scopes, scope] : scopes.filter((s) => s !== scope));
+                    // Only a draft can be sent.
+                    if (scope === 'drafts:write' && !e.target.checked) setSendTo('none');
+                  }}
                 />
                 <span>
                   <strong>{title}</strong>
@@ -156,6 +168,30 @@ export function Access({ username, onSignOut }: { username: string; onSignOut: (
               </label>
             ))}
           </fieldset>
+          <fieldset>
+            <legend>Sending mail</legend>
+            {SEND_CHOICES.map(([value, title, hint]) => (
+              <label className="check" key={value}>
+                <input
+                  type="radio"
+                  name="send-to"
+                  checked={sendTo === value}
+                  disabled={value !== 'none' && !scopes.includes('drafts:write')}
+                  onChange={() => setSendTo(value)}
+                />
+                <span>
+                  <strong>{title}</strong>
+                  <small className="muted">{hint}</small>
+                </span>
+              </label>
+            ))}
+            {!scopes.includes('drafts:write') && <small className="muted">Sending needs “Write drafts”.</small>}
+          </fieldset>
+          {sendTo === 'anyone' && (
+            <Notice tone="warn" title="An email could trick an assistant">
+              <span>If a message it reads fools it, it could send your mail or files to a stranger. Only a daily limit would stop it.</span>
+            </Notice>
+          )}
           <Field label="Expires (optional)">
             <input type="date" value={expiry} onChange={(e) => setExpiry(e.target.value)} />
           </Field>

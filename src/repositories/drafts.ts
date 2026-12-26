@@ -89,34 +89,55 @@ export async function deleteDraft(db: Db, userId: ObjectId, id: ObjectId): Promi
   return res.deletedCount > 0;
 }
 
-const STALE_SEND_MS = 5 * 60_000;
+export const STALE_SEND_MS = 5 * 60_000;
 
 /**
- * Takes the send claim in one atomic write, so two requests can't both send. A claim older than five
- * minutes is treated as abandoned (the process died mid-send).
- * The revision is part of the same write: what is claimed is what the sender read.
+ * Gives back a draft whose send was abandoned (claimed more than five minutes ago): the server stopped
+ * in the middle, so the message may be out. The mark stays, whatever the next attempt answers.
+ */
+export async function releaseAbandonedSend(db: Db, userId: ObjectId, id: ObjectId, now: Date): Promise<void> {
+  await collections(db).drafts.updateOne(
+    { _id: id, userId, status: 'sending', sendingAt: { $lt: new Date(now.getTime() - STALE_SEND_MS) } },
+    { $set: { status: 'draft', sendingAt: null, sendUncertainAt: now } },
+  );
+}
+
+/**
+ * Takes the send claim in one atomic write, so two requests can't both send. `rev` is the revision the
+ * user read: a draft changed since isn't claimed.
  */
 export function claimDraftForSend(db: Db, userId: ObjectId, id: ObjectId, rev: number, now: Date): Promise<DraftDoc | null> {
   return collections(db).drafts.findOneAndUpdate(
-    {
-      _id: id,
-      userId,
-      rev: atRev(rev),
-      $or: [{ status: 'draft' }, { status: 'sending', sendingAt: { $lt: new Date(now.getTime() - STALE_SEND_MS) } }],
-    },
+    { _id: id, userId, rev: atRev(rev), status: 'draft' },
     { $set: { status: 'sending', sendingAt: now } },
     { returnDocument: 'after' },
   );
 }
 
-export async function releaseSendClaim(db: Db, userId: ObjectId, id: ObjectId): Promise<void> {
-  await collections(db).drafts.updateOne({ _id: id, userId, status: 'sending' }, { $set: { status: 'draft', sendingAt: null } });
+/**
+ * The claim for a token. Stricter: an abandoned send, or one that was never confirmed, may have gone
+ * out, and only a person can look before sending it again.
+ */
+export function claimDraftForTokenSend(db: Db, userId: ObjectId, id: ObjectId, rev: number, now: Date): Promise<DraftDoc | null> {
+  return collections(db).drafts.findOneAndUpdate(
+    { _id: id, userId, rev: atRev(rev), status: 'draft', sendUncertainAt: null },
+    { $set: { status: 'sending', sendingAt: now } },
+    { returnDocument: 'after' },
+  );
+}
+
+/** Gives a draft back after a send that failed. `uncertainAt` = the message may have gone out all the same. */
+export async function releaseSendClaim(db: Db, userId: ObjectId, id: ObjectId, uncertainAt: Date | null): Promise<void> {
+  await collections(db).drafts.updateOne(
+    { _id: id, userId, status: 'sending' },
+    { $set: { status: 'draft', sendingAt: null, ...(uncertainAt ? { sendUncertainAt: uncertainAt } : {}) } },
+  );
 }
 
 export async function markDraftSent(db: Db, userId: ObjectId, id: ObjectId, now: Date): Promise<void> {
   await collections(db).drafts.updateOne(
     { _id: id, userId },
-    { $set: { status: 'sent', sendingAt: null, sentAt: now, providerCopy: null, sendRequestedAt: null, updatedAt: now } },
+    { $set: { status: 'sent', sendingAt: null, sentAt: now, providerCopy: null, sendRequestedAt: null, sendUncertainAt: null, updatedAt: now } },
   );
 }
 

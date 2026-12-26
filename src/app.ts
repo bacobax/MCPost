@@ -91,6 +91,8 @@ export async function buildApp(config: AppConfig, opts: BuildAppOptions = {}): P
   app.decorate('limitTracking', createUserLimit(app, config.rateLimit.authMax, config.rateLimit.window));
   // Search, batch read and conversation: higher than the login limit, since triaging mail takes many calls.
   app.decorate('limitMailRead', createUserLimit(app, config.rateLimit.mailMax, config.rateLimit.window));
+  // Apart from the limit of the user's own sends, so an assistant can't use those up.
+  app.decorate('limitTokenSend', createUserLimit(app, config.rateLimit.authMax, config.rateLimit.window));
   await app.register(mongoPlugin, { uri: config.mongodbUri, timeoutMs: config.mongodbTimeoutMs });
   await ensureIndexes(app.mongo.db);
   app.decorate('authService', createAuthService(app.mongo.db, config, app.log));
@@ -98,7 +100,7 @@ export async function buildApp(config: AppConfig, opts: BuildAppOptions = {}): P
   app.decorate('messageService', createMessageService(app.mailboxService, opts.mailReader ?? imapMailReader, opts.mailOrganizer ?? imapMailOrganizer));
   app.decorate(
     'draftService',
-    createDraftService(app.mongo.db, app.mailboxService, opts.mailReader ?? imapMailReader, opts.mailWriter ?? imapMailWriter, app.log),
+    createDraftService(app.mongo.db, app.mailboxService, opts.mailReader ?? imapMailReader, opts.mailWriter ?? imapMailWriter, app.log, config.tokenSendsPerDay),
   );
 
   app.decorate('uploadService', createUploadService(app.mongo.db, app.draftService));

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyBaseLogger } from 'fastify';
 import { Binary, MongoServerError, ObjectId, type Db } from 'mongodb';
+import type { SendTo } from '../auth/scopes.js';
 import type { DraftAttachment, DraftDoc, DraftFileDoc } from '../db/collections.js';
 import { AppError } from '../lib/errors.js';
 import { tooManyRecipients, withinRecipients } from '../lib/mail-input.js';
@@ -10,6 +11,7 @@ import { forwardText, prefixedSubject, replyRecipients, replyText, replyThreadin
 import { getProvider } from '../providers/index.js';
 import {
   claimDraftForSend,
+  claimDraftForTokenSend,
   deleteDraft,
   deleteDraftFiles,
   findDraft,
@@ -18,18 +20,21 @@ import {
   insertDraftFiles,
   listDrafts,
   markDraftSent,
+  releaseAbandonedSend,
   releaseSendClaim,
   setSendRequest,
+  STALE_SEND_MS,
   updateDraftContent,
   type DraftContent,
 } from '../repositories/drafts.js';
+import { approvedAmong, insertSendLog, setSendOutcome, takeDailySend } from '../repositories/sending.js';
 import type { MailAccess, MailReader, MessageFull } from './mail-reader.js';
 import type { MailWriter } from './mail-writer.js';
 import type { MailboxService } from './mailboxes.js';
 
 /**
- * Drafts — SPEC §5. LLMs can only draft and ask: `send` needs the user's own login session
- * (POST /me/drafts/:id/send). No API token and no MCP tool reaches it.
+ * Drafts — SPEC §5. Two ways to send, kept apart: `send` for the user's own login session
+ * (POST /me/drafts/:id/send), and `sendByToken`, which checks what that token was allowed (§5.5).
  * Order of writes: the provider first, then the database, so a provider failure leaves nothing behind
  * and a database failure leaves at most a copy the user can delete in webmail.
  */
@@ -51,6 +56,8 @@ export interface DraftView {
   rev: number;
   /** Set while the draft waits for the user to send it. */
   sendRequestedAt: string | null;
+  /** A send was never confirmed, so the message may be out already. */
+  sendUncertain: boolean;
   /** A reply that goes to a Reply-To address other than the sender's. */
   replyToDiffers: boolean;
   attachments: Array<{ id: string; filename: string; contentType: string; size: number }>;
@@ -69,6 +76,12 @@ export interface FromMessageInput {
   uid: number;
   text: string;
   saveToProvider?: boolean | undefined;
+}
+
+export interface SentDraft {
+  id: string;
+  status: 'sent';
+  messageId: string;
 }
 
 export interface DraftService {
@@ -96,7 +109,12 @@ export interface DraftService {
   requestSend(userId: ObjectId, id: ObjectId): Promise<DraftView>;
   cancelSendRequest(userId: ObjectId, id: ObjectId): Promise<DraftView>;
   /** Only for the user's own session. `rev` is the revision the user read. */
-  send(userId: ObjectId, id: ObjectId, rev: number): Promise<{ id: string; status: 'sent'; messageId: string }>;
+  send(userId: ObjectId, id: ObjectId, rev: number): Promise<SentDraft>;
+  /**
+   * For an API token, within what the user allowed it: who it may write to, how many a day, and never
+   * a draft that may already have gone out. Each one is recorded.
+   */
+  sendByToken(userId: ObjectId, id: ObjectId, rev: number, token: { id: ObjectId; sendTo: SendTo }): Promise<SentDraft>;
 }
 
 const notFound = () => new AppError(404, 'not_found', 'Draft not found');
@@ -105,6 +123,7 @@ const tooMuch = () =>
   new AppError(413, 'attachments_too_large', `A draft holds at most ${MAX_DRAFT_FILES} files and ${MAX_DRAFT_BYTES / 1024 / 1024} MB of attachments`);
 const fits = (files: Array<{ size: number }>) => files.length <= MAX_DRAFT_FILES && files.reduce((n, f) => n + f.size, 0) <= MAX_DRAFT_BYTES;
 const changed = () => new AppError(409, 'draft_changed', 'This draft changed since you read it: check it again');
+const unconfirmed = (err: unknown) => err instanceof AppError && err.code === 'send_unconfirmed';
 const notSendable = () => new AppError(409, 'draft_not_sendable', 'This draft was already sent or is being sent');
 
 export function createDraftService(
@@ -113,6 +132,7 @@ export function createDraftService(
   reader: MailReader,
   writer: MailWriter,
   log: FastifyBaseLogger,
+  tokenSendsPerDay: number,
 ): DraftService {
   async function accessFor(userId: ObjectId, mailboxId: ObjectId): Promise<MailAccess> {
     const creds = await mailboxes.credentials(userId, mailboxId);
@@ -162,6 +182,7 @@ export function createDraftService(
       updatedAt: d.updatedAt.toISOString(),
       rev: d.rev ?? 0,
       sendRequestedAt: d.sendRequestedAt?.toISOString() ?? null,
+      sendUncertain: d.status !== 'sent' && (!!d.sendUncertainAt || (d.status === 'sending' && !!d.sendingAt && Date.now() - d.sendingAt.getTime() > STALE_SEND_MS)),
       replyToDiffers: d.replyToDiffers ?? false,
       attachments: (d.attachments ?? []).map((a) => ({ id: a.id.toHexString(), filename: a.filename, contentType: a.contentType, size: a.size })),
       rendered: (await renderDraft(renderInput(d, from, d.updatedAt))).toString('utf8'),
@@ -173,6 +194,51 @@ export function createDraftService(
     const doc = await findDraft(db, userId, id);
     if (!doc) throw notFound();
     return { doc, access: await accessFor(userId, doc.mailboxId) };
+  }
+
+  /**
+   * Sends a claimed draft and gives it back if that fails. `before` runs last, once the message is ready to
+   * go; `after` as soon as it is out, ahead of the clean-up, and must not throw.
+   */
+  async function deliver(
+    claimed: DraftDoc,
+    now: Date,
+    hooks: { before?: (from: string) => Promise<void>; after?: () => Promise<void> } = {},
+  ): Promise<SentDraft> {
+    const { userId, _id: id } = claimed;
+    try {
+      const access = await accessFor(userId, claimed.mailboxId);
+      const files = await filesOf(claimed);
+      const raw = await renderForSend(renderInput(claimed, access.address, now, files));
+      const envelopeTo = [...new Set([...claimed.to, ...claimed.cc, ...claimed.bcc])];
+      await hooks.before?.(access.address);
+      await writer.send(access, { raw, envelopeTo });
+      // From here the message is out: the draft is marked sent before any clean-up that may fail.
+      // If this write fails the claim simply expires after five minutes; releasing it would allow a second send.
+      await markDraftSent(db, userId, id, now).catch((e: unknown) => {
+        log.error({ draftId: id.toHexString(), err: e instanceof Error ? e.name : 'unknown' }, 'sent, but the draft could not be marked sent');
+      });
+      await hooks.after?.();
+      log.info({ userId: userId.toHexString(), draftId: id.toHexString() }, 'draft sent');
+      if (!access.provider.savesSentCopy) {
+        const save = async () => writer.saveSent(access, await renderDraft(renderInput(claimed, access.address, now, files)));
+        await save().catch(() => {
+          log.warn({ draftId: id.toHexString() }, 'sent, but the copy in Sent could not be saved');
+        });
+      }
+      if (claimed.providerCopy) {
+        await writer.removeDraft(access, claimed.providerCopy).catch(() => {
+          log.warn({ draftId: id.toHexString() }, 'sent, but the provider draft copy could not be removed');
+        });
+      }
+      // The sent message is in the mailbox now: the copy of its files here is not needed.
+      await deleteDraftFiles(db, userId, id).catch(() => {});
+      return { id: id.toHexString(), status: 'sent', messageId: claimed.messageId };
+    } catch (err) {
+      // Not sent, or not known (a failure after markDraftSent is swallowed above): the user can retry.
+      await releaseSendClaim(db, userId, id, unconfirmed(err) ? now : null).catch(() => {});
+      throw err;
+    }
   }
 
   /** Writes a new draft: at the provider first when asked, then here. */
@@ -443,40 +509,62 @@ export function createDraftService(
 
     async send(userId, id, rev) {
       const now = new Date();
+      await releaseAbandonedSend(db, userId, id, now);
       const claimed = await claimDraftForSend(db, userId, id, rev, now);
       if (!claimed) {
         const current = await findDraft(db, userId, id);
         if (!current) throw notFound();
         throw current.status === 'draft' && (current.rev ?? 0) !== rev ? changed() : notSendable();
       }
-      try {
-        const access = await accessFor(userId, claimed.mailboxId);
-        const files = await filesOf(claimed);
-        const raw = await renderForSend(renderInput(claimed, access.address, now, files));
-        const envelopeTo = [...new Set([...claimed.to, ...claimed.cc, ...claimed.bcc])];
-        await writer.send(access, { raw, envelopeTo });
-        // From here the message is out: the draft is marked sent before any clean-up that may fail.
-        // If this write fails the claim simply expires after five minutes; releasing it would allow a second send.
-        await markDraftSent(db, userId, id, now).catch((e: unknown) => {
-          log.error({ draftId: id.toHexString(), err: e instanceof Error ? e.name : 'unknown' }, 'sent, but the draft could not be marked sent');
+      return deliver(claimed, now);
+    },
+
+    async sendByToken(userId, id, rev, token) {
+      if (token.sendTo === 'none') throw new AppError(403, 'send_not_allowed', 'This token cannot send mail: ask the user to send the draft');
+      const { doc } = await load(userId, id);
+      if (doc.status !== 'draft') throw notSendable();
+      if ((doc.rev ?? 0) !== rev) throw changed();
+      if (doc.sendUncertainAt) {
+        throw new AppError(409, 'send_unconfirmed', 'This draft may already have been sent: only the user can send it again, after looking in the Sent folder');
+      }
+      if (token.sendTo === 'approved') {
+        const everyone = [...doc.to, ...doc.cc, ...doc.bcc];
+        const approved = await approvedAmong(db, userId, everyone);
+        const others = [...new Set(everyone.filter((a) => !approved.has(a.toLowerCase())))];
+        if (others.length > 0) {
+          // The addresses are details, not part of the message: they may have been copied from an email.
+          throw new AppError(403, 'recipient_not_approved', 'This token may send only to recipients the user approved: ask the user to send this draft', { recipients: others });
+        }
+      }
+
+      const now = new Date();
+      // At the revision checked above, so what goes out is what was checked.
+      const claimed = await claimDraftForTokenSend(db, userId, id, rev, now);
+      if (!claimed) throw notSendable();
+      let entry: ObjectId | undefined;
+      const noted = async (outcome: 'sent' | 'failed') => {
+        if (!entry) return;
+        await setSendOutcome(db, userId, entry, outcome).catch(() => {
+          log.error({ draftId: id.toHexString(), outcome }, 'the outcome of a send could not be recorded');
         });
-        log.info({ userId: userId.toHexString(), draftId: id.toHexString() }, 'draft sent');
-        if (!access.provider.savesSentCopy) {
-          await writer.saveSent(access, await renderDraft(renderInput(claimed, access.address, now, files))).catch(() => {
-            log.warn({ draftId: id.toHexString() }, 'sent, but the copy in Sent could not be saved');
-          });
-        }
-        if (claimed.providerCopy) {
-          await writer.removeDraft(access, claimed.providerCopy).catch(() => {
-            log.warn({ draftId: id.toHexString() }, 'sent, but the provider draft copy could not be removed');
-          });
-        }
-        // The sent message is in the mailbox now: the copy of its files here is not needed.
-        await deleteDraftFiles(db, userId, id).catch(() => {});
-        return { id: id.toHexString(), status: 'sent' as const, messageId: claimed.messageId };
+      };
+      try {
+        // Counted and recorded before anything leaves: without a record nothing is sent.
+        return await deliver(claimed, now, {
+          async before(from) {
+            if (!(await takeDailySend(db, userId, tokenSendsPerDay, now))) {
+              throw new AppError(429, 'send_limit', 'The daily limit of messages sent by tokens is reached: ask the user to send this draft');
+            }
+            entry = await insertSendLog(db, {
+              userId, tokenId: token.id, draftId: id, from, at: now,
+              to: claimed.to, cc: claimed.cc, bcc: claimed.bcc, subject: claimed.subject,
+              attachments: (claimed.attachments ?? []).map((a) => a.filename),
+            });
+          },
+          after: () => noted('sent'),
+        });
       } catch (err) {
-        // Nothing was sent (a failure after markDraftSent is swallowed above): the draft can be retried.
-        await releaseSendClaim(db, userId, id).catch(() => {});
+        if (!unconfirmed(err)) await noted('failed');
         throw err;
       }
     },

@@ -1,0 +1,28 @@
+meta {
+  name: Remove recipient
+  type: http
+  seq: 12
+}
+
+delete {
+  url: {{baseUrl}}/me/recipients/{{recipientId}}
+  body: none
+  auth: inherit
+}
+
+script:pre-request {
+  // Only runs after Approve recipient saved a real id in this session.
+  if (!/^[a-f0-9]{24}$/.test(bru.getVar("recipientId") || "")) {
+    bru.runner.skipRequest();
+  }
+}
+
+tests {
+  test("returns 204", function () {
+    expect(res.getStatus()).to.equal(204);
+  });
+}
+
+docs {
+  DELETE /me/recipients/:id — SPEC §5.5
+}

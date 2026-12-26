@@ -1,5 +1,5 @@
 import { ObjectId, type Db } from 'mongodb';
-import { knownScopes, type Scope } from '../auth/scopes.js';
+import { knownScopes, knownSendTo, type Scope, type SendTo } from '../auth/scopes.js';
 import { collections, type ApiTokenDoc } from '../db/collections.js';
 import { randomSecret, sha256Hex } from '../lib/tokens.js';
 
@@ -13,6 +13,7 @@ export interface ApiTokenView {
   id: string;
   name: string;
   scopes: Scope[];
+  sendTo: SendTo;
   prefix: string;
   createdAt: string;
   lastUsedAt: string | null;
@@ -22,13 +23,14 @@ export interface ApiTokenView {
 
 type ViewDoc = Pick<
   ApiTokenDoc,
-  '_id' | 'name' | 'scopes' | 'prefix' | 'createdAt' | 'lastUsedAt' | 'expiresAt' | 'revokedAt'
+  '_id' | 'name' | 'scopes' | 'sendTo' | 'prefix' | 'createdAt' | 'lastUsedAt' | 'expiresAt' | 'revokedAt'
 >;
 
 /** Excludes `tokenHash`, so it is never read for a response. */
 const VIEW_PROJECTION = {
   name: 1,
   scopes: 1,
+  sendTo: 1,
   prefix: 1,
   createdAt: 1,
   lastUsedAt: 1,
@@ -43,6 +45,7 @@ function toView(doc: ViewDoc): ApiTokenView {
     id: doc._id.toHexString(),
     name: doc.name,
     scopes: knownScopes(doc.scopes),
+    sendTo: knownSendTo(doc.sendTo),
     prefix: doc.prefix,
     createdAt: doc.createdAt.toISOString(),
     lastUsedAt: iso(doc.lastUsedAt),
@@ -58,7 +61,7 @@ const DISPLAY_PREFIX_LENGTH = 8; // "mcp_" + 4 random characters
 export async function createApiToken(
   db: Db,
   userId: ObjectId,
-  input: { name: string; scopes: readonly Scope[]; expiresAt: Date | null },
+  input: { name: string; scopes: readonly Scope[]; sendTo?: SendTo; expiresAt: Date | null },
 ): Promise<{ view: ApiTokenView; token: string }> {
   const token = randomSecret(TOKEN_PREFIX);
   const doc: ApiTokenDoc = {
@@ -68,6 +71,7 @@ export async function createApiToken(
     tokenHash: sha256Hex(token),
     prefix: token.slice(0, DISPLAY_PREFIX_LENGTH),
     scopes: [...new Set(input.scopes)],
+    sendTo: input.sendTo ?? 'none',
     createdAt: new Date(),
     expiresAt: input.expiresAt,
     lastUsedAt: null,
@@ -129,6 +133,7 @@ export interface UsableApiToken {
   id: ObjectId;
   userId: ObjectId;
   scopes: Scope[];
+  sendTo: SendTo;
 }
 
 /**
@@ -142,9 +147,9 @@ export async function findUsableApiToken(db: Db, value: string): Promise<UsableA
       revokedAt: null,
       $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
     },
-    { projection: { userId: 1, scopes: 1 } },
+    { projection: { userId: 1, scopes: 1, sendTo: 1 } },
   );
-  return doc ? { id: doc._id, userId: doc.userId, scopes: knownScopes(doc.scopes) } : null;
+  return doc ? { id: doc._id, userId: doc.userId, scopes: knownScopes(doc.scopes), sendTo: knownSendTo(doc.sendTo) } : null;
 }
 
 /** Whether this user's token is still neither revoked nor expired. */

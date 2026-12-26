@@ -3,7 +3,7 @@ import { inject } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { ObjectId } from 'mongodb';
 import { buildApp, type BuildAppOptions } from '../src/app.js';
-import type { Scope } from '../src/auth/scopes.js';
+import type { Scope, SendTo } from '../src/auth/scopes.js';
 import { collections } from '../src/db/collections.js';
 import { createApiToken } from '../src/repositories/api-tokens.js';
 import type { AppConfig } from '../src/config.js';
@@ -32,6 +32,7 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     watcher: { enabled: false, pollSeconds: 3600, retryMs: 10 },
     // High limits so table-driven suites never hit them; rate-limit tests override these.
     rateLimit: { authMax: 1000, adminMax: 1000, mailMax: 1000, window: '1 minute' },
+    tokenSendsPerDay: 1000,
     auth: {
       jwtSecret: 'test-jwt-secret-0123456789abcdef0123456789',
       accessTokenTtlSeconds: 900,
@@ -72,11 +73,12 @@ export async function seedApiToken(
   app: FastifyInstance,
   userId: ObjectId,
   scopes: readonly Scope[],
-  opts: { name?: string; expiresAt?: Date | null } = {},
+  opts: { name?: string; expiresAt?: Date | null; sendTo?: SendTo } = {},
 ): Promise<{ token: string; id: ObjectId }> {
   const { view, token } = await createApiToken(app.mongo.db, userId, {
     name: opts.name ?? 'test',
     scopes,
+    sendTo: opts.sendTo ?? 'none',
     expiresAt: opts.expiresAt ?? null,
   });
   return { token, id: new ObjectId(view.id) };

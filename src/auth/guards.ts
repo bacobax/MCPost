@@ -84,6 +84,7 @@ export async function requireSession(request: FastifyRequest, reply: FastifyRepl
  *  5. Its user exists and is enabled, else 401 (disabling a user also revokes their tokens).
  *  6. The route's scope (`config.scope`, and `config.alsoScope` if set) is among the token's scopes, else 403. A route with no
  *     scope and no `perToolScopes` is refused (403), so a forgotten scope fails closed.
+ *  7. On a route that sends mail (`config.sends`), the token may send at all, else 403 (SPEC §5.5).
  * Then it sets `request.user` and `request.token` and notes the use (`lastUsedAt`, at most once a minute).
  * Every query downstream filters by `request.user.id`; another user's resource → 404 (SPEC §1.5).
  */
@@ -102,7 +103,7 @@ export async function requireApiToken(request: FastifyRequest, reply: FastifyRep
   const user = token ? await findActiveUser(db, token.userId) : null;
   if (!token || !user) throw unauthorized(reply, 'Missing or invalid API token');
 
-  const { scope, alsoScope, perToolScopes } = request.routeOptions.config;
+  const { scope, alsoScope, sends, perToolScopes } = request.routeOptions.config;
   if (scope === undefined) {
     if (perToolScopes !== true) {
       request.log.error({ route: request.routeOptions.url }, 'route behind requireApiToken declares no scope');
@@ -116,9 +117,13 @@ export async function requireApiToken(request: FastifyRequest, reply: FastifyRep
     }
   }
 
+  if (sends && token.sendTo === 'none') {
+    throw new AppError(403, 'send_not_allowed', 'This token cannot send mail: ask the user to send the draft');
+  }
+
   await touchApiToken(db, token.id);
   request.user = { id: user._id, username: user.username, createdAt: user.createdAt };
-  request.token = { id: token.id, scopes: token.scopes };
+  request.token = { id: token.id, scopes: token.scopes, sendTo: token.sendTo };
 }
 
 /**

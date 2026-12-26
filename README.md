@@ -46,7 +46,7 @@ Each credential type is accepted in exactly one place, and each route plugin has
 
 | Decision | Why |
 |---|---|
-| **No API token can send mail.** Sending needs a login session. | A hijacked or confused LLM can draft but never send. |
+| **No API token can send mail unless the user says so** when creating it: only to recipients they approved, or to anyone. Approving a recipient needs a login session. | A hijacked or confused LLM can draft but not send, or reaches only people the user chose. Sends are limited per day and recorded where the token can't reach. |
 | **Email content is wrapped in random "untrusted data" markers** in every MCP result ([`src/mcp/untrusted.ts`](src/mcp/untrusted.ts)). | Prompt injection through an email body is the main risk of giving an LLM a mailbox. |
 | **The admin token is refused on `/mcp` and on user routes.** No admin action exists as an MCP tool. | The most powerful credential is unreachable from the LLM side. |
 | **Tokens carry scopes; the LLM preset leaves out mailbox registration and organising.** | Least privilege: read, draft, track and keep contacts only. |

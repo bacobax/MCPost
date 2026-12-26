@@ -44,6 +44,8 @@ const NEEDS: Record<string, Scope | Scope[] | null> = {
   'PATCH /drafts/:id': 'drafts:write',
   'DELETE /drafts/:id': 'drafts:write',
   'POST /drafts/:id/send-request': 'drafts:write',
+  // Also needs the token's sendTo: every token here has it, and token-sending.test.ts covers the rest.
+  'POST /drafts/:id/send': 'drafts:write',
   'DELETE /drafts/:id/send-request': 'drafts:write',
   'POST /mailboxes/:id/messages/:uid/reply': ['drafts:write', 'mail:read'],
   'POST /mailboxes/:id/messages/:uid/forward': ['drafts:write', 'mail:read'],
@@ -101,12 +103,12 @@ describe('auth matrix', () => {
     const session = (await post('/auth/login', login)).json();
 
     const userId = await seedUser(app, 'owner');
-    const full = await seedApiToken(app, userId, SCOPES);
+    const full = await seedApiToken(app, userId, SCOPES, { sendTo: 'anyone' });
     const revoked = await seedApiToken(app, userId, SCOPES);
     await app.mongo.db.collection('apiTokens').updateOne({ _id: revoked.id }, { $set: { revokedAt: new Date() } });
     const expired = await seedApiToken(app, userId, SCOPES, { expiresAt: new Date(Date.now() - 1000) });
     const disabled = await seedApiToken(app, await seedUser(app, 'gone', true), SCOPES);
-    for (const scope of SCOPES) byScope[scope] = (await seedApiToken(app, userId, [scope])).token;
+    for (const scope of SCOPES) byScope[scope] = (await seedApiToken(app, userId, [scope], { sendTo: 'anyone' })).token;
     noScopes = (await seedApiToken(app, userId, [])).token;
 
     // A live upload link. No call here sends a body, so none uses it up.

@@ -5,7 +5,7 @@ meta {
 }
 
 post {
-  url: {{baseUrl}}/me/drafts/000000000000000000000001/send
+  url: {{baseUrl}}/drafts/000000000000000000000001/send
   body: json
   auth: bearer
 }
@@ -21,13 +21,15 @@ body:json {
 }
 
 tests {
-  test("returns 401: no API token can send", function () {
-    expect(res.getStatus()).to.equal(401);
+  test("returns 403: this token was not given the right to send", function () {
+    expect(res.getStatus()).to.equal(403);
+    expect(res.getBody().error).to.equal("send_not_allowed");
   });
 }
 
 docs {
-  POST /me/drafts/:id/send — SPEC §1.4, §5
+  POST /drafts/:id/send — SPEC §5.5
 
-  Even a token with every scope can't send.
+  Every scope is not enough: a token sends only if it was created with sendTo "approved" or "anyone".
+  Body: { rev }. Then 200 { id, status, messageId }, or 403 recipient_not_approved, 429 send_limit, 502 send_unconfirmed.
 }

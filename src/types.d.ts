@@ -1,6 +1,6 @@
 import type { Db, MongoClient, ObjectId } from 'mongodb';
 import type { AppConfig } from './config.js';
-import type { Scope } from './auth/scopes.js';
+import type { Scope, SendTo } from './auth/scopes.js';
 import type { AuthService } from './services/auth.js';
 import type { MailboxService } from './services/mailboxes.js';
 import type { MessageService } from './services/messages.js';
@@ -41,6 +41,8 @@ declare module 'fastify' {
     /** Counts one tracked conversation against the user's limit; throws 429 (SPEC §9). */
     limitTracking(request: import('fastify').FastifyRequest, reply?: import('fastify').FastifyReply): Promise<void>;
     limitMailRead(request: import('fastify').FastifyRequest, reply?: import('fastify').FastifyReply): Promise<void>;
+    /** Counts one message sent with a token; throws 429 (SPEC §5.5). */
+    limitTokenSend(request: import('fastify').FastifyRequest, reply?: import('fastify').FastifyReply): Promise<void>;
     /** In-process events (SPEC §7). */
     events: EventBus;
     /** Tracked conversations (src/services/threads.ts). */
@@ -53,7 +55,7 @@ declare module 'fastify' {
     /** Set by requireSession: the login (refresh-token family) this access token belongs to. */
     session: { familyId: ObjectId } | null;
     /** Set by requireApiToken: the API token making the request and what it may do. */
-    token: { id: ObjectId; scopes: Scope[] } | null;
+    token: { id: ObjectId; scopes: Scope[]; sendTo: SendTo } | null;
     /** Set by requireUploadSecret: the upload link making the request. */
     upload: UploadGrantDoc | null;
   }
@@ -63,6 +65,8 @@ declare module 'fastify' {
     scope?: Scope;
     /** A second scope the route needs too: replying writes a draft that quotes mail. */
     alsoScope?: Scope;
+    /** true = this route sends mail: a token with `sendTo: 'none'` is refused (SPEC §5.5). */
+    sends?: boolean;
     /**
      * true = this route has no single scope because it checks scopes per tool (/mcp, SPEC §8).
      * A route behind requireApiToken with neither `scope` nor this is refused, so a forgotten

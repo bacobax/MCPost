@@ -1,0 +1,24 @@
+meta {
+  name: List recipients
+  type: http
+  seq: 11
+}
+
+get {
+  url: {{baseUrl}}/me/recipients
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("has the approved address", function () {
+    expect(res.getBody().items.map((r) => r.email)).to.include("marco@example.test");
+  });
+}
+
+docs {
+  GET /me/recipients — SPEC §5.5
+}

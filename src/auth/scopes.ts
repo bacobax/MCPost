@@ -15,9 +15,20 @@ export const SCOPES = [
 
 export type Scope = (typeof SCOPES)[number];
 
-/*
- * There is no scope for sending: no API token can send (SPEC §5). Only the user's login session can.
+/**
+ * Who a token may send mail to (SPEC §5.5). Not a scope: the choices exclude each other, and no preset
+ * can give one by accident. The user picks it when creating the token; it can't be changed afterwards.
  */
+export const SEND_TO = [
+  'none', //     can't send: it writes drafts and asks
+  'approved', // only to addresses the user approved
+  'anyone',
+] as const;
+
+export type SendTo = (typeof SEND_TO)[number];
+
+/** What a stored token may do. Missing (older tokens) or not understood = it can't send. */
+export const knownSendTo = (stored: unknown): SendTo => SEND_TO.find((s) => s === stored) ?? 'none';
 
 /** Keeps the scopes that still exist: a stored token may carry one that was removed (`mail:send`). */
 export const knownScopes = (stored: readonly string[]): Scope[] => stored.filter((s): s is Scope => (SCOPES as readonly string[]).includes(s));

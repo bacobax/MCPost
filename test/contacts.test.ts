@@ -42,6 +42,7 @@ describe('contacts', () => {
       id: expect.stringMatching(/^[a-f0-9]{24}$/),
       name: 'Marco Rossi',
       email: 'marco@x.test',
+      approved: false,
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
       created: true,

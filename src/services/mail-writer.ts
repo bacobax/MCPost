@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { ImapFlow } from 'imapflow';
 import nodemailer from 'nodemailer';
 import { AppError } from '../lib/errors.js';
@@ -15,7 +16,10 @@ export interface MailWriter {
   saveDraft(access: MailAccess, raw: Buffer, replace: ProviderCopy | null): Promise<ProviderCopy>;
   /** Removes the provider copy. Resolves false if it was already gone. */
   removeDraft(access: MailAccess, copy: ProviderCopy): Promise<boolean>;
-  /** SMTP. `envelopeTo` includes Bcc recipients; `raw` has no Bcc header. */
+  /**
+   * SMTP. `envelopeTo` includes Bcc recipients; `raw` has no Bcc header. Fails with `send_unconfirmed`
+   * when no answer came back and the message may be out; with any other error it was not sent.
+   */
   send(access: MailAccess, message: { raw: Buffer; envelopeTo: string[] }): Promise<void>;
   /** Appends to the special-use \Sent folder, flagged \Seen. */
   saveSent(access: MailAccess, raw: Buffer): Promise<void>;
@@ -113,8 +117,17 @@ export const imapMailWriter: MailWriter = {
       socketTimeout: 30_000,
       logger: false,
     });
+    // nodemailer opens the message only once it is logged in, so if this was never read nothing can have left.
+    let opened = false;
+    const body = new Readable({
+      read() {
+        opened = true;
+        this.push(raw);
+        this.push(null);
+      },
+    });
     try {
-      await transport.sendMail({ envelope: { from: access.address, to: envelopeTo }, raw });
+      await transport.sendMail({ envelope: { from: access.address, to: envelopeTo }, raw: body });
     } catch (err) {
       const e = err as { code?: unknown; responseCode?: unknown } | null;
       if (e?.code === 'EAUTH') {
@@ -126,6 +139,14 @@ export const imapMailWriter: MailWriter = {
         throw new AppError(422, 'send_rejected', 'The provider refused to send this message (check the recipients)', { protocol: 'smtp' });
       }
       const reason = typeof e?.code === 'string' && /^[A-Za-z_]{2,40}$/.test(e.code) ? e.code : undefined;
+      // A 4xx reply is an answer too. Without one, a lost connection or a timeout says nothing about the message.
+      const answered = (typeof e?.responseCode === 'number' && e.responseCode >= 400) || e?.code === 'EMESSAGE' || e?.code === 'ETLS';
+      if (opened && !answered) {
+        throw new AppError(502, 'send_unconfirmed', 'The provider did not confirm this message, so it may have been sent: look in the Sent folder before sending it again', {
+          protocol: 'smtp',
+          ...(reason ? { reason } : {}),
+        });
+      }
       throw new AppError(502, 'mail_server_unreachable', 'Could not send through the SMTP server', { protocol: 'smtp', ...(reason ? { reason } : {}) });
     } finally {
       transport.close();

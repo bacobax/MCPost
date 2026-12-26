@@ -144,7 +144,7 @@ export function Drafts({
               New draft
             </button>
           </div>
-          <p className="muted small">Nothing is sent until you send it, even when an assistant asks.</p>
+          <p className="muted small">When an assistant asks to send one, it waits here for you.</p>
         </header>
         <div className="list">
           <Alert>{list.error}</Alert>
@@ -283,15 +283,16 @@ function Editor(props: {
   const behind = !!incoming && incoming.rev > saved!.rev;
   useEffect(() => {
     if (!incoming || edited) return;
-    if (behind || incoming.sendRequestedAt !== saved!.sendRequestedAt) show(incoming);
-  }, [incoming?.rev, incoming?.sendRequestedAt]);
+    // A token may also have sent it, or tried to.
+    if (behind || incoming.sendRequestedAt !== saved!.sendRequestedAt || incoming.sendUncertain !== saved!.sendUncertain || (incoming.status === 'sent' && !sent)) show(incoming);
+  }, [incoming?.rev, incoming?.sendRequestedAt, incoming?.sendUncertain, incoming?.status]);
 
   /** A refusal because the draft moved on: fetch it, so the person can read it again. */
   const checked = async <T,>(request: Promise<T>): Promise<T> => {
     try {
       return await request;
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'draft_changed') props.onStale();
+      if (err instanceof ApiError && (err.code === 'draft_changed' || err.code === 'send_unconfirmed')) props.onStale();
       throw err;
     }
   };
@@ -357,7 +358,7 @@ function Editor(props: {
         props.onSaved(next);
         // The session, not an API token: only the signed-in person can send (SPEC §5).
         await checked(session('POST', `/me/drafts/${next.id}/send`, { rev: next.rev }));
-        const done: Draft = { ...next, status: 'sent', sendRequestedAt: null };
+        const done: Draft = { ...next, status: 'sent', sendRequestedAt: null, sendUncertain: false };
         show(done);
         props.onSaved(done);
         notify('Sent');
@@ -439,6 +440,11 @@ function Editor(props: {
         {confirming && !waiting && (
           <Notice tone="warn" title="Read it through, then send. It can’t be unsent.">
             <span>This is exactly what will leave your mailbox.</span>
+          </Notice>
+        )}
+        {saved?.sendUncertain && !sent && (
+          <Notice tone="bad" role="alert" title="This may already have been sent">
+            <span>The provider never confirmed it. Look in the mailbox’s Sent folder before you send it again.</span>
           </Notice>
         )}
         {saved?.replyToDiffers && !sent && (

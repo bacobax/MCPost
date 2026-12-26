@@ -55,6 +55,16 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
         isWatching: (id) => app.watcher.isWatching(id),
         messages: app.messageService,
         drafts: app.draftService,
+        send:
+          token.sendTo === 'none'
+            ? null
+            : {
+                to: token.sendTo,
+                async run(draftId, rev) {
+                  await app.limitTokenSend(request);
+                  return app.draftService.sendByToken(user.id, draftId, rev, token);
+                },
+              },
         threads: app.threadService,
         uploads: app.uploadService,
         contacts: app.contactService,

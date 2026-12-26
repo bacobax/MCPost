@@ -14,6 +14,7 @@ describe('loadConfig', () => {
     const c = loadConfig({ ...REQUIRED });
     expect(c.mongodbUri).toBe('mongodb://127.0.0.1:27017/mcpost');
     expect(c.rateLimit).toEqual({ authMax: 10, adminMax: 30, mailMax: 60, window: '1 minute' });
+    expect(c.tokenSendsPerDay).toBe(20);
     expect(c.trustProxy).toBe(false);
     expect(c.credentialsKey).toEqual(Buffer.alloc(32, 9));
     expect(c.auth).toEqual({

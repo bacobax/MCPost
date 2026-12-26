@@ -5,7 +5,7 @@ import { AppError } from '../lib/errors.js';
 import { idParams, toObjectId } from '../lib/ids.js';
 import { rateLimitHook } from '../plugins/rate-limit.js';
 import { createInvite, deleteInvite, listInvites, revokeInvite } from '../repositories/invites.js';
-import { SCOPES } from '../auth/scopes.js';
+import { SCOPES, SEND_TO } from '../auth/scopes.js';
 import { PROVIDER_IDS } from '../providers/index.js';
 import { deleteUser, userDetail } from '../services/user-admin.js';
 import { listUsers, setUserDisabled } from '../repositories/users.js';
@@ -54,6 +54,7 @@ const userDetailView = userView.extend({
       id: z.string(),
       name: z.string(),
       scopes: z.array(z.enum(SCOPES)),
+      sendTo: z.enum(SEND_TO),
       prefix: z.string(),
       createdAt: z.string(),
       lastUsedAt: z.string().nullable(),
@@ -136,7 +137,7 @@ export const adminRoutes: FastifyPluginAsyncZod = async (app) => {
    * GET /admin/users/:id — one user, with their mailboxes and API tokens.  §1.2, §1.5
    * 200: { id, username, disabled, createdAt,
    *        mailboxes: [{ id, provider, address, label, createdAt, watching }],
-   *        apiTokens: [{ id, name, scopes, prefix, createdAt, lastUsedAt, expiresAt, revokedAt }],
+   *        apiTokens: [{ id, name, scopes, sendTo, prefix, createdAt, lastUsedAt, expiresAt, revokedAt }],
    *        counts: { drafts, threads } }
    * Never passwords, app passwords, token values, hashes or any mail. Unknown → 404.
    */

@@ -24,6 +24,10 @@ export const ROUTES: Array<[method: string, url: string, spec: string, guard: Gu
   ['POST', '/me/api-tokens', '§1.4', 'session'],
   ['POST', '/me/api-tokens/0123456789abcdef01234567/rotate', '§1.4', 'session'],
   ['DELETE', '/me/api-tokens/0123456789abcdef01234567', '§1.4', 'session'],
+  ['GET', '/me/recipients', '§5.5', 'session'],
+  ['POST', '/me/recipients', '§5.5', 'session'],
+  ['DELETE', '/me/recipients/0123456789abcdef01234567', '§5.5', 'session'],
+  ['GET', '/me/send-log', '§5.5', 'session'],
   // mailboxes — §3
   ['GET', '/mailboxes', '§3', 'apiToken'],
   ['POST', '/mailboxes', '§3', 'apiToken'],
@@ -47,6 +51,7 @@ export const ROUTES: Array<[method: string, url: string, spec: string, guard: Gu
   ['POST', '/drafts/0123456789abcdef01234567/send-request', '§5', 'apiToken'],
   ['DELETE', '/drafts/0123456789abcdef01234567/send-request', '§5', 'apiToken'],
   ['POST', '/me/drafts/0123456789abcdef01234567/send', '§5', 'session'],
+  ['POST', '/drafts/0123456789abcdef01234567/send', '§5.5', 'apiToken'],
   ['POST', '/mailboxes/0123456789abcdef01234567/messages/42/reply', '§5.1', 'apiToken'],
   ['POST', '/mailboxes/0123456789abcdef01234567/messages/42/forward', '§5.1', 'apiToken'],
   ['GET', '/mailboxes/0123456789abcdef01234567/messages/42/attachments/0', '§4.4', 'apiToken'],

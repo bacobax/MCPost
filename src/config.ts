@@ -42,6 +42,8 @@ const envSchema = z.object({
   RATE_LIMIT_AUTH_MAX: z.coerce.number().int().min(1).default(10),
   RATE_LIMIT_ADMIN_MAX: z.coerce.number().int().min(1).default(30),
   RATE_LIMIT_MAIL_MAX: z.coerce.number().int().min(1).default(60),
+  /** Messages a user's API tokens may send per day, all together (SPEC §5.5). 0 = no token can send. */
+  TOKEN_SENDS_PER_DAY: z.coerce.number().int().min(0).max(1000).default(20),
   RATE_LIMIT_WINDOW: z.string().min(1).default('1 minute'),
 
   /** Signs session access tokens (HS256, SPEC §1.3). */
@@ -90,6 +92,7 @@ export interface AppConfig {
     mailMax: number;
     window: string;
   };
+  tokenSendsPerDay: number;
   auth: {
     jwtSecret: string;
     accessTokenTtlSeconds: number;
@@ -124,6 +127,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       mailMax: e.RATE_LIMIT_MAIL_MAX,
       window: e.RATE_LIMIT_WINDOW,
     },
+    tokenSendsPerDay: e.TOKEN_SENDS_PER_DAY,
     auth: {
       jwtSecret: e.JWT_SECRET,
       accessTokenTtlSeconds: e.ACCESS_TOKEN_TTL_SECONDS,

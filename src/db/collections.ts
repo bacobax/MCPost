@@ -1,5 +1,5 @@
 import type { Binary, Collection, Db, ObjectId } from 'mongodb';
-import type { Scope } from '../auth/scopes.js';
+import type { Scope, SendTo } from '../auth/scopes.js';
 import type { ProviderId } from '../providers/index.js';
 
 /*
@@ -58,6 +58,8 @@ export interface ApiTokenDoc {
   /** First characters of the token (`mcp_Ab3x`), so the user can tell tokens apart in a list. */
   prefix: string;
   scopes: Scope[];
+  /** Who it may send to (SPEC §5.5). Missing = 'none'. */
+  sendTo?: SendTo;
   createdAt: Date;
   /** null = never expires. */
   expiresAt: Date | null;
@@ -142,9 +144,48 @@ export interface DraftDoc {
   rev?: number;
   /** When someone (usually an LLM) asked the user to send it. Any change of content clears it. */
   sendRequestedAt?: Date | null;
+  /** When a send ended without an answer, so the message may be out. No token can send it after that (SPEC §5.5). */
+  sendUncertainAt?: Date | null;
   /** A reply whose address came from Reply-To and is not the sender's: the user is warned (SPEC §5.1). */
   replyToDiffers?: boolean;
   attachments?: DraftAttachment[];
+}
+
+/** An address that tokens with `sendTo: 'approved'` may send to (SPEC §5.5). Written by a login session only. */
+export interface RecipientDoc {
+  _id: ObjectId;
+  userId: ObjectId;
+  /** Lowercased. Unique per user. */
+  email: string;
+  createdAt: Date;
+}
+
+/** How many messages a user's tokens sent on one day (UTC). */
+export interface SendCountDoc {
+  _id: ObjectId;
+  userId: ObjectId;
+  /** "2026-01-31" */
+  day: string;
+  count: number;
+  expiresAt: Date;
+}
+
+/** A message sent with a token. Apart from the draft, which that token could delete. */
+export interface SendLogDoc {
+  _id: ObjectId;
+  userId: ObjectId;
+  tokenId: ObjectId;
+  draftId: ObjectId;
+  from: string;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  /** File names. */
+  attachments: string[];
+  at: Date;
+  /** 'unknown' = no answer came back: it may have gone out. */
+  outcome: 'sent' | 'failed' | 'unknown';
 }
 
 /** Whose address is whose (SPEC §5.4). Only an address book: it never decides who mail can go to. */
@@ -233,6 +274,9 @@ export interface Collections {
   draftFiles: Collection<DraftFileDoc>;
   uploadGrants: Collection<UploadGrantDoc>;
   contacts: Collection<ContactDoc>;
+  recipients: Collection<RecipientDoc>;
+  sendCounts: Collection<SendCountDoc>;
+  sendLog: Collection<SendLogDoc>;
   threads: Collection<ThreadDoc>;
   threadMessages: Collection<ThreadMessageDoc>;
   watchState: Collection<WatchStateDoc>;
@@ -249,6 +293,9 @@ export function collections(db: Db): Collections {
     draftFiles: db.collection<DraftFileDoc>('draftFiles'),
     uploadGrants: db.collection<UploadGrantDoc>('uploadGrants'),
     contacts: db.collection<ContactDoc>('contacts'),
+    recipients: db.collection<RecipientDoc>('recipients'),
+    sendCounts: db.collection<SendCountDoc>('sendCounts'),
+    sendLog: db.collection<SendLogDoc>('sendLog'),
     threads: db.collection<ThreadDoc>('threads'),
     threadMessages: db.collection<ThreadMessageDoc>('threadMessages'),
     watchState: db.collection<WatchStateDoc>('watchState'),
@@ -281,6 +328,11 @@ export async function ensureIndexes(db: Db): Promise<void> {
     c.uploadGrants.createIndex({ userId: 1, tokenId: 1 }, { name: 'userId_tokenId' }),
     c.uploadGrants.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, name: 'expiresAt_ttl' }),
     c.contacts.createIndex({ userId: 1, nameKey: 1 }, { unique: true, name: 'userId_nameKey_unique' }),
+    c.recipients.createIndex({ userId: 1, email: 1 }, { unique: true, name: 'userId_email_unique' }),
+    // Unique: the daily limit relies on there being one count per day.
+    c.sendCounts.createIndex({ userId: 1, day: 1 }, { unique: true, name: 'userId_day_unique' }),
+    c.sendCounts.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, name: 'expiresAt_ttl' }),
+    c.sendLog.createIndex({ userId: 1, at: -1 }, { name: 'userId_at' }),
     c.threads.createIndex({ userId: 1, lastActivityAt: -1 }, { name: 'userId_lastActivityAt' }),
     // Multikey and unique: two threads of one mailbox can't share a Message-ID, so two requests
     // tracking the same conversation at once end up with one thread.

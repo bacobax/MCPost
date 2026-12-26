@@ -152,12 +152,12 @@ export function Secret({ title, value }: { title: string; value: string }) {
   );
 }
 
-/** A button that asks once more before doing something that can't be undone. */
-export function Confirm(props: { label: string; confirm: string; onConfirm: () => void; disabled?: boolean; icon?: IconName }) {
+/** A button that asks once more before doing something that matters or can't be undone. */
+export function Confirm(props: { label: string; confirm: string; onConfirm: () => void; disabled?: boolean; icon?: IconName; tone?: 'danger' | 'plain' }) {
   const [asking, setAsking] = useState(false);
   return asking ? (
     <span className="confirm">
-      <button type="button" className="danger solid" disabled={props.disabled} onClick={() => (setAsking(false), props.onConfirm())}>
+      <button type="button" className={props.tone === 'plain' ? 'primary' : 'danger solid'} disabled={props.disabled} onClick={() => (setAsking(false), props.onConfirm())}>
         {props.confirm}
       </button>
       <button type="button" onClick={() => setAsking(false)}>
@@ -165,7 +165,7 @@ export function Confirm(props: { label: string; confirm: string; onConfirm: () =
       </button>
     </span>
   ) : (
-    <button type="button" className="danger quiet" disabled={props.disabled} onClick={() => setAsking(true)}>
+    <button type="button" className={props.tone === 'plain' ? 'quiet' : 'danger quiet'} disabled={props.disabled} onClick={() => setAsking(true)}>
       {props.icon && <Icon name={props.icon} />}
       {props.label}
     </button>

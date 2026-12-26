@@ -2,6 +2,8 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { admin } from '../api.js';
 import { Mark } from '../icons.js';
 import { Alert, Confirm, Field, Secret, Segmented, Skeleton, notify, useAction, useLoad, when } from '../ui.js';
+import type { SendTo } from '../types.js';
+import { SendTag } from './Sending.js';
 
 type InviteStatus = 'open' | 'used' | 'expired' | 'revoked';
 interface Invite {
@@ -25,6 +27,7 @@ interface UserDetail extends User {
     id: string;
     name: string;
     scopes: string[];
+    sendTo: SendTo;
     prefix: string;
     createdAt: string;
     lastUsedAt: string | null;
@@ -387,7 +390,10 @@ function Person(props: { adminKey: string; id: string; onChange: () => void }) {
       {tokens.map((t) => (
         <div className="item" key={t.id}>
           <div>
-            <strong>{t.name}</strong>
+            <strong>
+              {t.name}
+              <SendTag sendTo={t.sendTo} />
+            </strong>
             <span className="meta muted small">
               <code>{t.prefix}…</code>
               <span>Created {date(t.createdAt)}</span>
