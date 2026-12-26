@@ -32,7 +32,7 @@ tests {
   test("has the llm scopes only: no mailboxes:write", function () {
     const body = res.getBody();
     expect(body.token).to.match(/^mcp_[A-Za-z0-9_-]{43}$/);
-    expect(body.scopes).to.have.members(["mail:read", "drafts:write", "threads:read", "threads:write"]);
+    expect(body.scopes).to.have.members(["mail:read", "drafts:write", "threads:read", "threads:write", "contacts:read", "contacts:write"]);
   });
 }
 

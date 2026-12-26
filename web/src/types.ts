@@ -68,6 +68,18 @@ export interface Draft {
   rendered: string;
 }
 
+export interface Contact {
+  id: string;
+  name: string;
+  email: string;
+}
+
+/** PUT /contacts: `previousEmail` is the address the save replaced. */
+export interface SavedContact extends Contact {
+  created: boolean;
+  previousEmail: string | null;
+}
+
 export interface ApiToken {
   id: string;
   name: string;

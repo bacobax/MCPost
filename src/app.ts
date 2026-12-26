@@ -13,6 +13,7 @@ import { meRoutes } from './routes/me.js';
 import { mailRoutes } from './routes/mail/index.js';
 import { mcpRoutes } from './routes/mcp.js';
 import { uploadRoutes } from './routes/uploads.js';
+import { createContactService } from './services/contacts.js';
 import { createUploadService } from './services/uploads.js';
 import { createAuthService } from './services/auth.js';
 import { createMailboxService } from './services/mailboxes.js';
@@ -101,6 +102,7 @@ export async function buildApp(config: AppConfig, opts: BuildAppOptions = {}): P
   );
 
   app.decorate('uploadService', createUploadService(app.mongo.db, app.draftService));
+  app.decorate('contactService', createContactService(app.mongo.db));
 
   app.decorate('events', createEventBus());
   app.decorate(

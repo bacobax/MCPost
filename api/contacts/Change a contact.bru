@@ -1,0 +1,41 @@
+meta {
+  name: Change a contact
+  type: http
+  seq: 2
+}
+
+put {
+  url: {{baseUrl}}/contacts
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "name": "marco  rossi",
+    "email": "m.rossi@example.test"
+  }
+}
+
+script:pre-request {
+  // Only runs after Save contact saved a real id in this session.
+  if (!/^[a-f0-9]{24}$/.test(bru.getVar("contactId") || "")) {
+    bru.runner.skipRequest();
+  }
+}
+
+tests {
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("is the same contact, and says what it replaced", function () {
+    expect(res.getBody().id).to.equal(bru.getVar("contactId"));
+    expect(res.getBody().previousEmail).to.equal("marco@example.test");
+  });
+}
+
+docs {
+  PUT /contacts — SPEC §5.4
+
+  Capitals and extra spaces don't make another name.
+}

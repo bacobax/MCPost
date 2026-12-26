@@ -42,7 +42,7 @@ describe('admin delete and user detail', () => {
     const c = collections(app.mongo.db);
     const userId = new ObjectId(id);
     const counts = await Promise.all(
-      [c.sessions, c.apiTokens, c.mailboxes, c.drafts, c.threads, c.threadMessages, c.watchState].map((x) =>
+      [c.sessions, c.apiTokens, c.mailboxes, c.drafts, c.contacts, c.threads, c.threadMessages, c.watchState].map((x) =>
         x.countDocuments({ userId } as never),
       ),
     );
@@ -70,6 +70,10 @@ describe('admin delete and user detail', () => {
     const cat = await account('cat');
     await addMailbox(ben.auth, 'ben@example.com');
     await addMailbox(cat.auth, 'cat@example.com');
+    for (const { auth } of [ben, cat]) {
+      const res = await app.inject({ method: 'PUT', url: '/contacts', headers: auth, payload: { name: 'Dan', email: 'dan@example.com' } });
+      expect(res.statusCode).toBe(201);
+    }
     const before = await documentsOf(cat.id);
 
     const url = `/admin/users/${ben.id}`;

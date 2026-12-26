@@ -4,9 +4,10 @@ import { mailboxRoutes } from './mailboxes.js';
 import { messageRoutes } from './messages.js';
 import { draftRoutes } from './drafts.js';
 import { threadRoutes } from './threads.js';
+import { contactRoutes } from './contacts.js';
 
 /**
- * Mail routes — /mailboxes, /messages, /drafts, /threads — SPEC §3–§6.
+ * Mail routes — /mailboxes, /messages, /drafts, /contacts, /threads — SPEC §3–§6.
  *
  * Auth: user API token (`Bearer mcp_…`) only. Each route declares the scope it needs in
  * `config.scope`; requireApiToken checks it. The admin token is refused with 403.
@@ -19,4 +20,5 @@ export const mailRoutes: FastifyPluginAsync = async (app) => {
   await app.register(messageRoutes);
   await app.register(draftRoutes);
   await app.register(threadRoutes);
+  await app.register(contactRoutes);
 };

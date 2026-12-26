@@ -147,6 +147,20 @@ export interface DraftDoc {
   attachments?: DraftAttachment[];
 }
 
+/** Whose address is whose (SPEC §5.4). Only an address book: it never decides who mail can go to. */
+export interface ContactDoc {
+  _id: ObjectId;
+  userId: ObjectId;
+  /** The name without capitals. Unique per user. */
+  nameKey: string;
+  /** As written. */
+  name: string;
+  /** Lowercased. */
+  email: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 /** A tracked conversation (SPEC §6). */
 export interface ThreadDoc {
   _id: ObjectId;
@@ -218,6 +232,7 @@ export interface Collections {
   drafts: Collection<DraftDoc>;
   draftFiles: Collection<DraftFileDoc>;
   uploadGrants: Collection<UploadGrantDoc>;
+  contacts: Collection<ContactDoc>;
   threads: Collection<ThreadDoc>;
   threadMessages: Collection<ThreadMessageDoc>;
   watchState: Collection<WatchStateDoc>;
@@ -233,6 +248,7 @@ export function collections(db: Db): Collections {
     drafts: db.collection<DraftDoc>('drafts'),
     draftFiles: db.collection<DraftFileDoc>('draftFiles'),
     uploadGrants: db.collection<UploadGrantDoc>('uploadGrants'),
+    contacts: db.collection<ContactDoc>('contacts'),
     threads: db.collection<ThreadDoc>('threads'),
     threadMessages: db.collection<ThreadMessageDoc>('threadMessages'),
     watchState: db.collection<WatchStateDoc>('watchState'),
@@ -264,6 +280,7 @@ export async function ensureIndexes(db: Db): Promise<void> {
     c.uploadGrants.createIndex({ secretHash: 1 }, { unique: true, name: 'secretHash_unique' }),
     c.uploadGrants.createIndex({ userId: 1, tokenId: 1 }, { name: 'userId_tokenId' }),
     c.uploadGrants.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, name: 'expiresAt_ttl' }),
+    c.contacts.createIndex({ userId: 1, nameKey: 1 }, { unique: true, name: 'userId_nameKey_unique' }),
     c.threads.createIndex({ userId: 1, lastActivityAt: -1 }, { name: 'userId_lastActivityAt' }),
     // Multikey and unique: two threads of one mailbox can't share a Message-ID, so two requests
     // tracking the same conversation at once end up with one thread.

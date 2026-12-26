@@ -86,8 +86,10 @@ Rules:
 | `threads:write` | Track and untrack threads |
 | `mailboxes:write` | Register and remove mailboxes |
 | `mail:organize` | Mark read or unread, archive, move and trash (§4.3) |
+| `contacts:read` | List and search contacts (§5.4) |
+| `contacts:write` | Save and delete contacts |
 
-The **LLM preset** gives `mail:read`, `drafts:write`, `threads:read` and `threads:write`. It leaves out `mailboxes:write` and `mail:organize`: an assistant gets to change existing mail only if the user gives it that scope.
+The **LLM preset** gives `mail:read`, `drafts:write`, `threads:read`, `threads:write`, `contacts:read` and `contacts:write`. It leaves out `mailboxes:write` and `mail:organize`: an assistant gets to change existing mail only if the user gives it that scope.
 
 **No scope allows sending.** Sending takes the user's login session (§5), so no API token can send, whoever holds it. A `mail:send` scope existed earlier; a stored token that still lists it keeps working without it.
 
@@ -134,6 +136,7 @@ A browser front end (`web/`, React, built with Vite) served by the same process 
 - **Admin screen** (`/app/#/admin`): the admin token is typed in, kept in memory only and forgotten on reload. It needs `ADMIN_ROUTES_ENABLED`.
 - **Inbox** works like a desktop mail client: the messages grouped by mailbox address, with a filter for each mailbox, and the open message. Each row shows the start of the text. It loads the newest 30 messages of each mailbox separately, so a busy or failing mailbox doesn't hide another. The filter box searches only what is loaded. Only INBOX is shown. Opening a message doesn't mark it read.
 - **Organising** (§4.3): the open message can be marked read or unread, archived or moved to Trash, never deleted for good. Archive and Trash offer Undo when the server says where the message went.
+- **Contacts** (§5.4): lists, searches, adds, changes and deletes them.
 - **Keyboard:** `j` / `k` and the arrows move through the inbox, `/` goes to the filter box. None of these act while text is being typed.
 - **Narrow windows** show the navigation as icons; on phones it is a row of tabs, and Inbox, Tracked and Drafts show either the list or one item.
 - **Admin screen** lists users and invites with status filters and optional grouping, shows one user's mailboxes and tokens (§1.5), and can delete both for good (§1.2). Deleting a user asks for the username.
@@ -306,6 +309,23 @@ A model can't type out a PDF, so a file on the user's computer reaches a draft t
 
 ---
 
+### 5.4 Contacts
+An address book per user, `name → email`, so a person can be named instead of typed out.
+
+| Endpoint | Scope | Purpose |
+|---|---|---|
+| `GET /contacts?query=&limit=` | `contacts:read` | `{ items, total }`, by name. `query` is part of a name or address; `limit` 1–200, default 50 |
+| `PUT /contacts` `{ name, email }` | `contacts:write` | Save: `201` for a new name, `200` when that name gets this address |
+| `DELETE /contacts/:id` | `contacts:write` | `204` |
+
+- A contact is `{ id, name, email, createdAt, updatedAt }`. Saving also returns `created`, and `previousEmail` when it replaced another address, else `null`.
+- **One entry per name.** Capitals and extra spaces don't make another name; one address can have several (a nickname and a full name). To rename, save the new name and delete the old one.
+- `name` is 1–100 characters on one line, without control or invisible characters (the joiners some scripts and emoji need are allowed, but don't make another name). `email` is a plain `user@host`, as in a draft, stored in lowercase.
+- At most 1000 per user: a new name is then `409 contact_limit`.
+- **A contact gives no permission.** A token can write contacts, so they must never decide who mail can go to. A draft takes addresses, never names, so whoever approves it sees where it really goes.
+- An email can announce a false new address for someone. The MCP tools tell the model to save only what the user said or agreed to, and to report an address it replaced; names and addresses come back marked as untrusted (§8.1), because they may have been copied from mail.
+- Deleting a user deletes their contacts.
+
 ## 6. Thread tracking
 
 ### 6.1 Concept
@@ -387,6 +407,8 @@ Later: a pluggable `Notifier` interface, a channel per user (webhook, email, ntf
 | `attach_from_email` (§5.2) | `drafts:write` and `mail:read` |
 | `create_upload_link` (§5.3) | `drafts:write` |
 | `mark_messages`, `archive_messages`, `move_messages`, `trash_messages` (§4.3) | `mail:organize` |
+| `find_contacts` (§5.4) | `contacts:read` |
+| `save_contact`, `delete_contact` (§5.4) | `contacts:write` |
 | `track_thread`, `untrack_thread` | `threads:write` |
 | `list_threads`, `get_thread` | `threads:read` |
 
@@ -453,6 +475,7 @@ The server refuses to start if the database can't be reached within `MONGODB_TIM
 | `drafts` | `_id, userId, mailboxId, to, cc, bcc, subject, text, messageId, inReplyTo, references, providerCopy?, status (draft/sending/sent), rev, sendRequestedAt, attachments[], createdAt, updatedAt` |
 | `draftFiles` | `_id, userId, mailboxId, draftId, data` (the bytes of one attachment) |
 | `uploadGrants` | `_id, userId, tokenId, draftId, filename, contentType, secretHash (unique), createdAt, expiresAt (TTL)` (§5.3) |
+| `contacts` | `_id, userId, nameKey (unique per user), name, email, createdAt, updatedAt` (§5.4) |
 | `threads` | `_id, userId, mailboxId, subject, participants[], gmThreadId?, knownMessageIds[], status (active/paused), unread, messageCount, lastActivityAt, createdAt, updatedAt, resumeFrom?` |
 | `threadMessages` | `_id, threadId, userId, mailboxId, messageId, inReplyTo, references[], from, to, cc, date, subject, text, folder, uid` |
 | `watchState` | `_id, userId, mailboxId, folder, uidValidity, lastUid, rev, scannedAt` |

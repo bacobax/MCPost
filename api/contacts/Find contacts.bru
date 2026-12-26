@@ -1,0 +1,27 @@
+meta {
+  name: Find contacts
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/contacts?query=rossi
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("has items and total", function () {
+    expect(res.getBody().items).to.be.an("array");
+    expect(res.getBody().total).to.be.a("number");
+  });
+}
+
+docs {
+  GET /contacts — SPEC §5.4
+
+  Scope contacts:read. Query: query (part of a name or address), limit (1–200, default 50).
+}

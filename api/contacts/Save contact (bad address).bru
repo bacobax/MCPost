@@ -1,0 +1,33 @@
+meta {
+  name: Save contact (bad address)
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{baseUrl}}/contacts
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "name": "Marco",
+    "email": "Marco <marco@example.test>"
+  }
+}
+
+tests {
+  test("returns 400", function () {
+    expect(res.getStatus()).to.equal(400);
+  });
+  test("is validation_failed", function () {
+    expect(res.getBody().error).to.equal("validation_failed");
+  });
+}
+
+docs {
+  PUT /contacts — SPEC §5.4
+
+  A plain user@host, as in a draft: no display name.
+}

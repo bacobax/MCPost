@@ -1,0 +1,23 @@
+meta {
+  name: Delete contact (unknown)
+  type: http
+  seq: 6
+}
+
+delete {
+  url: {{baseUrl}}/contacts/000000000000000000000001
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("returns 404", function () {
+    expect(res.getStatus()).to.equal(404);
+  });
+}
+
+docs {
+  DELETE /contacts/:id — SPEC §1.5, §5.4
+
+  Another user's contact and a missing one look the same: 404.
+}

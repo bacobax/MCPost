@@ -57,6 +57,7 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
         drafts: app.draftService,
         threads: app.threadService,
         uploads: app.uploadService,
+        contacts: app.contactService,
         tokenId: token.id,
         publicUrl: publicUrl(request.host),
         limitTracking: () => app.limitTracking(request),

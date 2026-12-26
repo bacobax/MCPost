@@ -9,6 +9,8 @@ const SCOPES = [
   ['drafts:write', 'Write drafts', 'Create and edit drafts, and ask you to send them'],
   ['threads:read', 'Read tracked conversations', 'See what you follow and its replies'],
   ['threads:write', 'Track conversations', 'Start and stop following them'],
+  ['contacts:read', 'Look up contacts', 'Find whose address is whose'],
+  ['contacts:write', 'Save contacts', 'Add, change and delete them'],
   ['mailboxes:write', 'Manage mailboxes', 'Add and remove your accounts'],
   ['mail:organize', 'Organise mail', 'Mark read, archive, move, trash. Nothing is deleted for good'],
 ] as const;
@@ -19,7 +21,7 @@ export function Access({ username, onSignOut }: { username: string; onSignOut: (
   const list = useLoad(async () => (await session<{ items: ApiToken[] }>('GET', '/me/api-tokens')).items.filter(active), 'tokens');
   const [name, setName] = useState('');
   // The LLM preset: no mailbox registration. No token can send.
-  const [scopes, setScopes] = useState<string[]>(['mail:read', 'drafts:write', 'threads:read', 'threads:write']);
+  const [scopes, setScopes] = useState<string[]>(['mail:read', 'drafts:write', 'threads:read', 'threads:write', 'contacts:read', 'contacts:write']);
   const [expiry, setExpiry] = useState('');
   const [secret, setSecret] = useState<{ title: string; value: string }>();
   const create = useAction();

@@ -55,6 +55,10 @@ export const ROUTES: Array<[method: string, url: string, spec: string, guard: Gu
   ['GET', '/drafts/0123456789abcdef01234567/attachments/0123456789abcdef01234567', '§5.2', 'apiToken'],
   ['DELETE', '/drafts/0123456789abcdef01234567/attachments/0123456789abcdef01234567', '§5.2', 'apiToken'],
   ['POST', '/uploads', '§5.3', 'upload'],
+  // contacts — §5.4
+  ['GET', '/contacts', '§5.4', 'apiToken'],
+  ['PUT', '/contacts', '§5.4', 'apiToken'],
+  ['DELETE', '/contacts/0123456789abcdef01234567', '§5.4', 'apiToken'],
   // threads — §6
   ['GET', '/threads', '§6.5', 'apiToken'],
   ['POST', '/threads', '§6.2', 'apiToken'],

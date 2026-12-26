@@ -1,0 +1,28 @@
+meta {
+  name: Delete contact
+  type: http
+  seq: 5
+}
+
+delete {
+  url: {{baseUrl}}/contacts/{{contactId}}
+  body: none
+  auth: inherit
+}
+
+script:pre-request {
+  // Only runs after Save contact saved a real id in this session.
+  if (!/^[a-f0-9]{24}$/.test(bru.getVar("contactId") || "")) {
+    bru.runner.skipRequest();
+  }
+}
+
+tests {
+  test("returns 204", function () {
+    expect(res.getStatus()).to.equal(204);
+  });
+}
+
+docs {
+  DELETE /contacts/:id — SPEC §5.4
+}

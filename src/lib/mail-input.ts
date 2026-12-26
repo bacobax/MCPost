@@ -64,6 +64,20 @@ export const attachmentRef = {
   index: z.number().int().min(0),
 };
 
+/**
+ * One line of visible text; runs of spaces become one. Invisible characters could make two names look the
+ * same, so they are refused, except the joiners some scripts and emoji need (keyOf in services/contacts.ts ignores those).
+ */
+const oneLine = z
+  .string()
+  .refine((s) => /[\p{L}\p{N}\p{P}\p{S}]/u.test(s) && !/[\p{Cc}\p{Zl}\p{Zp}]|(?![\u200c\u200d])\p{Cf}/u.test(s), 'must be one line of plain text')
+  .overwrite((s) => s.trim().replace(/\s+/g, ' '));
+/** A contact: whose address it is (SPEC §5.4). */
+export const contactFields = { name: oneLine.min(1).max(100), email: address };
+/** Part of a contact's name or address. */
+export const contactQuery = oneLine.min(1).max(200);
+export const MAX_CONTACTS_LISTED = 200;
+
 /** The revision of a draft, as its view gives it. */
 export const draftRev = z.number().int().min(0);
 

@@ -9,6 +9,8 @@ export const SCOPES = [
   'threads:write', //   track and untrack threads
   'mailboxes:write', // register and remove mailboxes
   'mail:organize', //   mark read, archive, move and trash (never delete for good)
+  'contacts:read', //   list and search contacts
+  'contacts:write', //  save and delete contacts
 ] as const;
 
 export type Scope = (typeof SCOPES)[number];
@@ -26,4 +28,6 @@ export const LLM_PRESET: readonly Scope[] = [
   'drafts:write',
   'threads:read',
   'threads:write',
+  'contacts:read',
+  'contacts:write',
 ];

@@ -110,7 +110,7 @@ export const meRoutes: FastifyPluginAsyncZod = async (app) => {
    * POST /me/api-tokens — create an API token.  §1.4
    * Body: { name, scopes?: Scope[], preset?: 'llm' | 'full', expiresAt?: ISO date }
    *   name: 1–64 chars. Exactly one of `scopes` / `preset`.
-   *   'llm' = mail:read, drafts:write, threads:read, threads:write; 'full' = every scope.
+   *   'llm' = mail:read, drafts:write, threads:read, threads:write, contacts:read, contacts:write; 'full' = every scope.
    *   expiresAt: optional, must be in the future; no expiry when omitted.
    * 201: { id, name, scopes, expiresAt, token }   `token` = "mcp_…", shown once, stored as SHA-256 hash
    */

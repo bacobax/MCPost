@@ -6,6 +6,7 @@ import type { MailboxService } from './services/mailboxes.js';
 import type { MessageService } from './services/messages.js';
 import type { DraftService } from './services/drafts.js';
 import type { ThreadService } from './services/threads.js';
+import type { ContactService } from './services/contacts.js';
 import type { UploadService } from './services/uploads.js';
 import type { UploadGrantDoc } from './db/collections.js';
 import type { Watcher } from './services/watcher.js';
@@ -33,6 +34,8 @@ declare module 'fastify' {
     draftService: DraftService;
     /** One-time upload links (src/services/uploads.ts). */
     uploadService: UploadService;
+    /** The user's address book (src/services/contacts.ts). */
+    contactService: ContactService;
     /** Follows mailboxes with active threads (src/services/watcher.ts). */
     watcher: Watcher;
     /** Counts one tracked conversation against the user's limit; throws 429 (SPEC §9). */

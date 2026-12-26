@@ -10,6 +10,7 @@ MCPost connects several mailboxes (Gmail, iCloud, Aruba) over IMAP/SMTP and expo
 
 - **Read:** search, batch-read and follow conversations across mailboxes; download attachments; read the text of PDFs.
 - **Write:** create, edit, reply to and forward drafts, attach files (including from the user's computer through a one-time upload link).
+- **Contacts:** an address book, so you can ask an assistant to write to a person by name.
 - **Track:** follow a conversation thread; a background watcher adds new replies as they arrive.
 - **Organise:** mark, archive, move and trash mail (never delete for good). Off by default for LLM tokens.
 - **Send:** only the signed-in human can send. An LLM calls `request_send`, gets a review link, and the user checks and presses Send.
@@ -48,7 +49,7 @@ Each credential type is accepted in exactly one place, and each route plugin has
 | **No API token can send mail.** Sending needs a login session. | A hijacked or confused LLM can draft but never send. |
 | **Email content is wrapped in random "untrusted data" markers** in every MCP result ([`src/mcp/untrusted.ts`](src/mcp/untrusted.ts)). | Prompt injection through an email body is the main risk of giving an LLM a mailbox. |
 | **The admin token is refused on `/mcp` and on user routes.** No admin action exists as an MCP tool. | The most powerful credential is unreachable from the LLM side. |
-| **Tokens carry scopes; the LLM preset leaves out mailbox registration and organising.** | Least privilege: read, draft and track only. |
+| **Tokens carry scopes; the LLM preset leaves out mailbox registration and organising.** | Least privilege: read, draft, track and keep contacts only. |
 | **Mailbox app passwords are encrypted at rest** (AES-256-GCM); logins and token comparisons are constant-time. | A database leak alone does not expose mailboxes. |
 | **Every service is injectable** (`buildApp(config, { mailReader, mailWriter, ... })`). | Tests run the whole app with fake mail servers and a throwaway MongoDB; no real mailbox is ever contacted. |
 | **A spec first.** [SPEC.md](SPEC.md) is the source of truth and was built step by step (steps 0 to 10, each with tests). | Behaviour is written down before it is coded, and tests cite the section they check. |
@@ -78,8 +79,8 @@ To try the MCP endpoint, use `npx @modelcontextprotocol/inspector` with the Stre
 ```
 src/
   app.ts            builds the app (one plugin per credential tier)
-  routes/           admin, auth, me, mail/{mailboxes,messages,drafts,threads}, mcp, uploads
-  services/         business logic: auth, messages, drafts, threads, watcher
+  routes/           admin, auth, me, mail/{mailboxes,messages,drafts,contacts,threads}, mcp, uploads
+  services/         business logic: auth, messages, drafts, contacts, threads, watcher
   repositories/     all database access
   mcp/              MCP tools and the untrusted-content wrapper
   auth/             guards and token scopes

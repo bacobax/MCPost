@@ -3,6 +3,7 @@ import { ApiError, mail, refresh, session, signOut, watchSignOut } from './api.j
 import { Icon, Mark, type IconName } from './icons.js';
 import { Access } from './pages/Access.js';
 import { Admin } from './pages/Admin.js';
+import { Contacts } from './pages/Contacts.js';
 import { Drafts } from './pages/Drafts.js';
 import { Inbox } from './pages/Inbox.js';
 import { Mailboxes } from './pages/Mailboxes.js';
@@ -15,6 +16,7 @@ const PAGES: readonly (readonly [id: string, label: string, short: string, icon:
   ['inbox', 'Inbox', 'Inbox', 'inbox'],
   ['tracked', 'Tracked', 'Tracked', 'thread'],
   ['drafts', 'Drafts', 'Drafts', 'drafts'],
+  ['contacts', 'Contacts', 'Contacts', 'contacts'],
   ['mailboxes', 'Mailboxes', 'Mailboxes', 'mailboxes'],
   ['access', 'API access', 'Access', 'key'],
 ];
@@ -174,6 +176,7 @@ export function App() {
             onWaiting={setWaiting}
           />
         )}
+        {page === 'contacts' && <Contacts />}
         {page === 'mailboxes' && <Mailboxes />}
         {page === 'access' && <Access username={user} onSignOut={leave} />}
       </main>

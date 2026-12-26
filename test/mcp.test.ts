@@ -60,6 +60,9 @@ const TOOLS: Record<string, { scope: Scope | Scope[]; args: Record<string, unkno
   attach_from_email: { scope: ['drafts:write', 'mail:read'], args: { draftId: 'a'.repeat(24), mailboxId: 'a'.repeat(24), folder: 'INBOX', uid: 7, index: 0 } },
   create_upload_link: { scope: 'drafts:write', args: { draftId: 'a'.repeat(24), filename: 'a.pdf' } },
   remove_attachment: { scope: 'drafts:write', args: { draftId: 'a'.repeat(24), attachmentId: 'a'.repeat(24) } },
+  find_contacts: { scope: 'contacts:read', args: { query: 'marco' } },
+  save_contact: { scope: 'contacts:write', args: { name: 'Marco', email: 'marco@x.test' } },
+  delete_contact: { scope: 'contacts:write', args: { contactId: 'a'.repeat(24) } },
   track_thread: { scope: 'threads:write', args: { mailboxId: 'a'.repeat(24), messageId: '<m7@x>' } },
   untrack_thread: { scope: 'threads:write', args: { threadId: 'a'.repeat(24) } },
   list_threads: { scope: 'threads:read', args: {} },
@@ -162,7 +165,7 @@ describe('mcp', () => {
     failReading = false;
     text = INJECTION;
     sent = 0;
-    await Promise.all([c.users, c.apiTokens, c.mailboxes, c.drafts, c.threads, c.threadMessages].map((col) => col.deleteMany({})));
+    await Promise.all([c.users, c.apiTokens, c.mailboxes, c.drafts, c.contacts, c.threads, c.threadMessages].map((col) => col.deleteMany({})));
   });
 
   /** The SDK client's requests, served by app.inject. */
@@ -249,6 +252,32 @@ describe('mcp', () => {
       required: ['mailboxId', 'subject', 'text', 'to'],
     });
     expect(schema('update_draft').required).toEqual(['draftId']);
+  });
+
+  it('saves, finds and deletes a contact, and marks its name and addresses as untrusted', async () => {
+    const u = await user('ann');
+    const client = await connect(u.token);
+    const first = await call(client, 'save_contact', { name: 'Marco Rossi', email: 'marco@x.test' });
+    expect(trusted(first)).toMatchObject({ created: true });
+    expect(untrusted(first)).toMatchObject({ name: 'Marco Rossi', email: 'marco@x.test', previousEmail: null });
+
+    const changed = await call(client, 'save_contact', { name: 'marco rossi', email: 'new@x.test' });
+    expect(trusted(changed)).toMatchObject({ id: trusted(first).id, created: false });
+    expect(untrusted(changed)).toMatchObject({ email: 'new@x.test', previousEmail: 'marco@x.test' });
+
+    const found = await call(client, 'find_contacts', { query: 'rossi' });
+    expect(trusted(found)).toMatchObject({ total: 1, items: [{ id: trusted(first).id }] });
+    expect(blocks(found)[0]).not.toContain('x.test');
+    expect(untrusted(found).items).toMatchObject([{ name: 'marco rossi', email: 'new@x.test' }]);
+
+    const other = await connect((await user('bob')).token);
+    expect(trusted(await call(other, 'find_contacts'))).toEqual({ total: 0, items: [] });
+    const refused = await call(other, 'delete_contact', { contactId: trusted(first).id });
+    expect(refused.isError).toBe(true);
+    expect(trusted(refused)).toMatchObject({ error: 'not_found' });
+
+    expect(trusted(await call(client, 'delete_contact', { contactId: trusted(first).id }))).toMatchObject({ deleted: true });
+    expect(trusted(await call(client, 'find_contacts'))).toEqual({ total: 0, items: [] });
   });
 
   it('a mailbox that fails does not fail list_messages', async () => {

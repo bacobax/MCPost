@@ -1,0 +1,40 @@
+meta {
+  name: Save contact
+  type: http
+  seq: 1
+}
+
+put {
+  url: {{baseUrl}}/contacts
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "name": "Marco Rossi",
+    "email": "marco@example.test"
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 201 || res.getStatus() === 200) {
+    bru.setVar("contactId", res.getBody().id);
+  }
+}
+
+tests {
+  test("returns 201", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+  test("is new", function () {
+    expect(res.getBody().created).to.equal(true);
+    expect(res.getBody().previousEmail).to.equal(null);
+  });
+}
+
+docs {
+  PUT /contacts — SPEC §5.4
+
+  Scope contacts:write. 201 for a new name, 200 when the name was there. Saves `contactId`.
+}

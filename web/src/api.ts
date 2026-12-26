@@ -139,13 +139,16 @@ function webToken(rotateStored: boolean): Promise<string> {
   return apiToken;
 }
 
-/** A request to a mail route. An expired or revoked token is replaced once. */
+/** Expired or revoked, or made before a scope existed: this app's tokens always have every scope. */
+const needsNewToken = (err: unknown) => err instanceof ApiError && (err.status === 401 || err.code === 'insufficient_scope');
+
+/** A request to a mail route. A token that no longer does is replaced once. */
 export async function mail<T>(method: string, url: string, body?: unknown): Promise<T> {
   const used = webToken(true);
   try {
     return await send<T>(method, url, body, await used);
   } catch (err) {
-    if (!(err instanceof ApiError) || err.status !== 401) throw err;
+    if (!needsNewToken(err)) throw err;
     if (apiToken === used) apiToken = null;
     return send<T>(method, url, body, await webToken(false));
   }
