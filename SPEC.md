@@ -329,6 +329,7 @@ An address book per user, `name → email`, so a person can be named instead of 
 - At most 1000 per user: a new name is then `409 contact_limit`.
 - **A contact gives no permission.** A token can write contacts, so they must never decide who mail can go to. A draft takes addresses, never names, so whoever approves it sees where it really goes.
 - An email can announce a false new address for someone. The MCP tools tell the model to save only what the user said or agreed to, and to report an address it replaced; names and addresses come back marked as untrusted (§8.1), because they may have been copied from mail.
+- Asked to collect contacts from mail, the model is told to pick only people the user really corresponds with (starting from Sent, leaving out newsletters, automatic senders and one-offs), one entry per person, and to show the list before saving. This is guidance in the MCP tool text; the server doesn't check it.
 - Deleting a user deletes their contacts.
 
 ### 5.5 Sending with a token
