@@ -115,6 +115,8 @@ export interface ApiToken {
   lastUsedAt: string | null;
   expiresAt: string | null;
   revokedAt: string | null;
+  /** For an app connected with OAuth: the host that identifies it. */
+  appHost: string | null;
 }
 
 /** What "Reply as draft" hands to the drafts screen. */

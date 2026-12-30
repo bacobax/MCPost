@@ -1,0 +1,32 @@
+meta {
+  name: Token (unknown code)
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/oauth/token
+  body: formUrlEncoded
+  auth: none
+}
+
+body:form-urlencoded {
+  grant_type: authorization_code
+  code: mcc_unknown
+  code_verifier: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  client_id: https://app.example.com/client.json
+}
+
+tests {
+  test("400 invalid_grant, the OAuth way", function () {
+    expect(res.getStatus()).to.equal(400);
+    expect(res.getBody().error).to.equal("invalid_grant");
+    expect(res.getBody().error_description).to.be.a("string");
+  });
+}
+
+docs {
+  POST /oauth/token — SPEC §1.8
+
+  Exchanges a code (grant_type=authorization_code) or renews (grant_type=refresh_token, refresh_token, client_id).
+}

@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { login, register } from '../api.js';
 import { Icon, Mark } from '../icons.js';
-import { Alert, Field, Segmented, useAction } from '../ui.js';
+import { Alert, Field, Notice, Segmented, useAction } from '../ui.js';
 
-export function SignIn(props: { startError: string | undefined; onSignedIn: () => Promise<void> }) {
+export function SignIn(props: { startError: string | undefined; connecting: boolean; onSignedIn: () => Promise<void> }) {
   const [mode, setMode] = useState<'in' | 'new'>('in');
   const creating = mode === 'new';
   const [invite, setInvite] = useState('');
@@ -52,6 +52,11 @@ export function SignIn(props: { startError: string | undefined; onSignedIn: () =
       </section>
       <main className="entry">
         <form onSubmit={submit}>
+          {props.connecting && (
+            <Notice title="An app wants to connect">
+              <span>Sign in to see which app it is and choose what it may do.</span>
+            </Notice>
+          )}
           <Segmented
             label="Sign in or create an account"
             value={mode}

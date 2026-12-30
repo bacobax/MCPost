@@ -31,7 +31,12 @@ const apiTokenView = z.object({
   lastUsedAt: z.string().nullable(),
   expiresAt: z.string().nullable(),
   revokedAt: z.string().nullable(),
+  appHost: z.string().nullable(),
 });
+
+const futureDate = z.iso
+  .datetime({ offset: true })
+  .refine((v) => new Date(v).getTime() > Date.now(), 'must be in the future');
 
 const createTokenBody = z
   .object({
@@ -39,10 +44,7 @@ const createTokenBody = z
     scopes: z.array(z.enum(SCOPES)).min(1).optional(),
     preset: z.enum(['llm', 'full']).optional(),
     sendTo: z.enum(SEND_TO).default('none'),
-    expiresAt: z.iso
-      .datetime({ offset: true })
-      .refine((v) => new Date(v).getTime() > Date.now(), 'must be in the future')
-      .optional(),
+    expiresAt: futureDate.optional(),
   })
   .strict()
   .refine((b) => (b.scopes === undefined) !== (b.preset === undefined), {
@@ -53,6 +55,29 @@ const createTokenBody = z
     message: 'a token that sends needs drafts:write',
     path: ['sendTo'],
   });
+
+const param = z.string().max(4096);
+/** The parameters of /oauth/authorize, as the browser received them. Names as in OAuth. */
+const authorizationRequest = z
+  .object({
+    client_id: param,
+    redirect_uri: param,
+    response_type: param.optional(),
+    code_challenge: param.optional(),
+    code_challenge_method: param.optional(),
+    state: param.optional(),
+    resource: param.optional(),
+  })
+  .strict()
+  .transform((r) => ({
+    clientId: r.client_id,
+    redirectUri: r.redirect_uri,
+    responseType: r.response_type,
+    codeChallenge: r.code_challenge,
+    codeChallengeMethod: r.code_challenge_method,
+    state: r.state,
+    resource: r.resource,
+  }));
 
 const MAX_RECIPIENTS_APPROVED = 1000;
 const recipient = z.object({ id: z.string(), email: z.string(), createdAt: z.string() });
@@ -117,8 +142,9 @@ export const meRoutes: FastifyPluginAsyncZod = async (app) => {
   /**
    * GET /me/api-tokens — list the user's API tokens (never their values), oldest first.  §1.4
    * Revoked and expired tokens are included; their dates tell them apart.
-   * 200: { items: [{ id, name, scopes, sendTo, prefix, createdAt, lastUsedAt, expiresAt, revokedAt }] }
+   * 200: { items: [{ id, name, scopes, sendTo, prefix, createdAt, lastUsedAt, expiresAt, revokedAt, appHost }] }
    *   prefix: the first characters of the token ("mcp_Ab3x"), to tell tokens apart.
+   *   appHost: for an app connected with OAuth (§1.8), the host that identifies it; otherwise null.
    */
   app.get(
     '/api-tokens',
@@ -174,6 +200,7 @@ export const meRoutes: FastifyPluginAsyncZod = async (app) => {
    * Name, scopes, sendTo and expiry stay; lastUsedAt resets.
    * 200: { id, token }   shown once
    * Unknown, someone else's, revoked or expired token → 404 (a revoked token is never brought back).
+   * A connected app's token → 404 too: the app renews it itself (§1.8).
    */
   app.post(
     '/api-tokens/:id/rotate',
@@ -196,6 +223,70 @@ export const meRoutes: FastifyPluginAsyncZod = async (app) => {
     if (!found) throw new AppError(404, 'not_found', 'API token not found');
     return reply.code(204).send();
   });
+
+  const oauth = app.oauthService;
+  if (oauth) {
+    // Each call fetches a document from the web, so it counts per user.
+    const limit = rateLimitHook(app, 'me-oauth', app.config.rateLimit.authMax, app.config.rateLimit.window, (request) => request.user?.id.toHexString() ?? request.ip);
+
+    /**
+     * POST /me/oauth/request — who is asking, for the consent screen.  §1.8
+     * Body: the parameters of /oauth/authorize. Loads the app's own description; stores nothing.
+     * 200: { client: { name, host }, redirectHost, loopback, denyTo }
+     *   name: the app's own words, so never shown without host. loopback: a program on the user's computer.
+     *   denyTo: where to send the browser if the user refuses.
+     * 400: invalid_client, invalid_redirect_uri; or unsupported_response_type, invalid_request, invalid_target with
+     *   `redirectTo`, the app's address with that error.
+     */
+    app.post(
+      '/oauth/request',
+      {
+        preHandler: limit,
+        schema: {
+          body: authorizationRequest,
+          response: {
+            200: z.object({
+              client: z.object({ name: z.string(), host: z.string() }),
+              redirectHost: z.string(),
+              loopback: z.boolean(),
+              denyTo: z.string(),
+            }),
+          },
+        },
+      },
+      async (request) => oauth.describe(request.body),
+    );
+
+    /**
+     * POST /me/oauth/approve — the user allows the app.  §1.8
+     * Session only, so no assistant can connect another or widen its own rights.
+     * Body: { request, scopes, sendTo?, expiresAt? }   request: as above; the rest as for POST /me/api-tokens
+     * 200: { redirectTo }   the app's address with a one-time code, good for a minute. Errors as above.
+     */
+    app.post(
+      '/oauth/approve',
+      {
+        preHandler: limit,
+        schema: {
+          body: z
+            .object({
+              request: authorizationRequest,
+              scopes: z.array(z.enum(SCOPES)).min(1),
+              sendTo: z.enum(SEND_TO).default('none'),
+              expiresAt: futureDate.optional(),
+            })
+            .strict()
+            .refine((b) => b.sendTo === 'none' || b.scopes.includes('drafts:write'), { message: 'an app that sends needs drafts:write', path: ['sendTo'] }),
+          response: { 200: z.object({ redirectTo: z.string() }) },
+        },
+      },
+      async (request) => {
+        const { user } = sessionContext(request);
+        const { request: asked, scopes, sendTo, expiresAt } = request.body;
+        return { redirectTo: await oauth.approve(user.id, asked, { scopes, sendTo, expiresAt: expiresAt ? new Date(expiresAt) : null }) };
+      },
+    );
+  }
 
   /**
    * GET /me/recipients — the addresses that tokens with sendTo 'approved' may send to.  §5.5

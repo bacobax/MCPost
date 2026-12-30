@@ -28,7 +28,14 @@ function adminDigest(config: AppConfig): Buffer {
 }
 
 function unauthorized(reply: FastifyReply, message: string): AppError {
-  void reply.header('www-authenticate', 'Bearer');
+  const { publicUrl } = reply.server.config;
+  // Tells an app where it can log in (SPEC §1.8). Only on the route its token would work on.
+  const discovery = publicUrl && reply.request.routeOptions.config.acceptsOAuth;
+  const invalid = reply.request.headers.authorization ? ', error="invalid_token"' : '';
+  void reply.header(
+    'www-authenticate',
+    discovery ? `Bearer resource_metadata="${publicUrl}/.well-known/oauth-protected-resource/mcp"${invalid}` : 'Bearer',
+  );
   return new AppError(401, 'unauthorized', message);
 }
 
@@ -80,7 +87,8 @@ export async function requireSession(request: FastifyRequest, reply: FastifyRepl
  *  1. `Authorization: Bearer <value>` present, else 401.
  *  2. The value is the admin token → 403, with a warning in the log that doesn't contain it (SPEC §1.1).
  *  3. The value starts with `mcp_`, else 401: session JWTs and refresh tokens never work here.
- *  4. A token with this hash exists, is not revoked and not expired, else 401.
+ *  4. A token with this hash exists, is not revoked and not expired, else 401. The token of an app connected
+ *     with OAuth is good for /mcp only (`config.acceptsOAuth`), else 401 (SPEC §1.8).
  *  5. Its user exists and is enabled, else 401 (disabling a user also revokes their tokens).
  *  6. The route's scope (`config.scope`, and `config.alsoScope` if set) is among the token's scopes, else 403. A route with no
  *     scope and no `perToolScopes` is refused (403), so a forgotten scope fails closed.
@@ -103,7 +111,8 @@ export async function requireApiToken(request: FastifyRequest, reply: FastifyRep
   const user = token ? await findActiveUser(db, token.userId) : null;
   if (!token || !user) throw unauthorized(reply, 'Missing or invalid API token');
 
-  const { scope, alsoScope, sends, perToolScopes } = request.routeOptions.config;
+  const { scope, alsoScope, sends, perToolScopes, acceptsOAuth } = request.routeOptions.config;
+  if (token.viaOAuth && !acceptsOAuth) throw unauthorized(reply, 'This token was issued for /mcp only');
   if (scope === undefined) {
     if (perToolScopes !== true) {
       request.log.error({ route: request.routeOptions.url }, 'route behind requireApiToken declares no scope');

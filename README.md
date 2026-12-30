@@ -13,6 +13,7 @@ MCPost connects several mailboxes (Gmail, iCloud, Aruba) over IMAP/SMTP and expo
 - **Contacts:** an address book, so you can ask an assistant to write to a person by name.
 - **Track:** follow a conversation thread; a background watcher adds new replies as they arrive.
 - **Organise:** mark, archive, move and trash mail (never delete for good). Off by default for LLM tokens.
+- **Connect:** apps such as ChatGPT sign in with OAuth; you choose what each may do on a consent screen.
 - **Send:** only the signed-in human can send. An LLM calls `request_send`, gets a review link, and the user checks and presses Send.
 
 ## How it is built
@@ -74,12 +75,22 @@ npm run build:web         # optional: the web app, served at /app/
 
 To try the MCP endpoint, use `npx @modelcontextprotocol/inspector` with the Streamable HTTP transport, the URL `http://127.0.0.1:3000/mcp` and an LLM API token.
 
+### Connecting ChatGPT
+
+ChatGPT signs in with OAuth instead of taking a token (SPEC §1.8). Custom MCP servers depend on your ChatGPT plan.
+
+1. Deploy MCPost over HTTPS with the web app built, and set `PUBLIC_URL` to its address (on Vercel the production address is found by itself).
+2. In ChatGPT: **Plugins → + → Add custom MCP server**, with the address `https://<your server>/mcp` and **OAuth**.
+3. MCPost opens: sign in, choose what ChatGPT may do and whether it can send, and press **Allow**.
+
+It is then listed under **API access** in the web app, where you can disconnect it. Tokens made by hand keep working for clients that take one.
+
 ## Project layout
 
 ```
 src/
   app.ts            builds the app (one plugin per credential tier)
-  routes/           admin, auth, me, mail/{mailboxes,messages,drafts,contacts,threads}, mcp, uploads
+  routes/           admin, auth, me, mail/{mailboxes,messages,drafts,contacts,threads}, mcp, oauth, uploads
   services/         business logic: auth, messages, drafts, contacts, threads, watcher
   repositories/     all database access
   mcp/              MCP tools and the untrusted-content wrapper
@@ -146,6 +157,7 @@ Before putting it on the internet:
 
 - **HTTPS is required** (a reverse proxy or the host's own). Without it the sign-in cookie is refused.
 - New `ADMIN_TOKEN`, `JWT_SECRET` and `CREDENTIALS_KEY` for production, set as host secrets. Keep a copy of `CREDENTIALS_KEY`: without it the stored mailbox passwords can't be read.
+- `PUBLIC_URL` set to the server's `https` address, if apps are to connect with OAuth.
 - `TRUST_PROXY=true` only if exactly one proxy sits in front (rate limits count by client IP).
 - `ADMIN_ROUTES_ENABLED=false` once your invites are made, or block `/admin` at the proxy.
 - Reading has been used from Claude against a real Gmail account. Not yet tried against a real Aruba or iCloud account, or MCP Inspector.

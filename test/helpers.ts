@@ -24,6 +24,7 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     port: 0,
     logLevel: 'silent',
     trustProxy: false,
+    publicUrl: 'https://mcpost.test',
     adminToken: 'test-admin-token-0123456789abcdef0123456789',
     adminRoutesEnabled: true,
     mongodbUri: testMongoUri(),

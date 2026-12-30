@@ -1,30 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { session, tabTokenId } from '../api.js';
 import { Icon } from '../icons.js';
-import type { ApiToken, SendTo } from '../types.js';
+import type { ApiToken } from '../types.js';
 import { Alert, Confirm, CopyButton, Field, Notice, Page, Secret, Skeleton, useAction, useLoad, when } from '../ui.js';
-import { Recipients, SEND_CHOICES, SendLog, SendTag } from './Sending.js';
-
-const SCOPES = [
-  ['mail:read', 'Read mail', 'List, open and search messages'],
-  ['drafts:write', 'Write drafts', 'Create and edit drafts, and ask you to send them'],
-  ['threads:read', 'Read tracked conversations', 'See what you follow and its replies'],
-  ['threads:write', 'Track conversations', 'Start and stop following them'],
-  ['contacts:read', 'Look up contacts', 'Find whose address is whose'],
-  ['contacts:write', 'Save contacts', 'Add, change and delete them'],
-  ['mailboxes:write', 'Manage mailboxes', 'Add and remove your accounts'],
-  ['mail:organize', 'Organise mail', 'Mark read, archive, move, trash. Nothing is deleted for good'],
-] as const;
+import { ASSISTANT_RIGHTS, RightsFields, rightsBody } from './Rights.js';
+import { Recipients, SendLog, SendTag } from './Sending.js';
 
 const active = (t: ApiToken) => !t.revokedAt && (!t.expiresAt || new Date(t.expiresAt) > new Date());
 
 export function Access({ username, onSignOut }: { username: string; onSignOut: () => void }) {
   const list = useLoad(async () => (await session<{ items: ApiToken[] }>('GET', '/me/api-tokens')).items.filter(active), 'tokens');
   const [name, setName] = useState('');
-  // The LLM preset: no mailbox registration.
-  const [scopes, setScopes] = useState<string[]>(['mail:read', 'drafts:write', 'threads:read', 'threads:write', 'contacts:read', 'contacts:write']);
-  const [sendTo, setSendTo] = useState<SendTo>('none');
-  const [expiry, setExpiry] = useState('');
+  const [rights, setRights] = useState(ASSISTANT_RIGHTS);
   const [secret, setSecret] = useState<{ title: string; value: string }>();
   const create = useAction();
   const row = useAction();
@@ -39,15 +26,12 @@ export function Access({ username, onSignOut }: { username: string; onSignOut: (
     void create.run(async () => {
       const res = await session<{ token: string }>('POST', '/me/api-tokens', {
         name,
-        scopes,
-        sendTo,
-        // The end of the chosen day, in the browser's time zone.
-        ...(expiry ? { expiresAt: new Date(`${expiry}T23:59:59`).toISOString() } : {}),
+        ...rightsBody(rights),
       });
       setSecret({ title: `Token for ${name}. Copy it now: it is shown only once.`, value: res.token });
       setName('');
       // Never carried over to the next token by accident.
-      setSendTo('none');
+      setRights({ ...rights, sendTo: 'none' });
       list.reload();
     });
   };
@@ -56,12 +40,12 @@ export function Access({ username, onSignOut }: { username: string; onSignOut: (
   const command = `claude mcp add --transport http mcpost ${endpoint} --header "Authorization: Bearer mcp_…"`;
 
   return (
-    <Page title="API access" subtitle="Tokens for your scripts and AI assistants. You choose what each may do, and whether it can send.">
+    <Page title="API access" subtitle="Connected apps, and tokens for your scripts and AI assistants. You choose what each may do, and whether it can send.">
       <div className="columns">
         <div className="stack grow">
           <div ref={shown}>{secret && <Secret key={secret.value} {...secret} />}</div>
           <section className="section">
-            <h2>Your tokens</h2>
+            <h2>Your tokens and connected apps</h2>
             <Alert>{list.error ?? row.error}</Alert>
             {!list.data && !list.error && <Skeleton rows={3} label="Loading tokens" />}
             <ul className="records">
@@ -76,7 +60,7 @@ export function Access({ username, onSignOut }: { username: string; onSignOut: (
                         <SendTag sendTo={t.sendTo} />
                       </strong>
                       <span className="meta muted small">
-                        <code>{t.prefix}…</code>
+                        {t.appHost ? <span>Connected app: {t.appHost}</span> : <code>{t.prefix}…</code>}
                         <span>{t.lastUsedAt ? `Used ${when(t.lastUsedAt)}` : 'Never used'}</span>
                         {t.expiresAt && <span>Expires {when(t.expiresAt)}</span>}
                       </span>
@@ -91,21 +75,24 @@ export function Access({ username, onSignOut }: { username: string; onSignOut: (
                     {/* This tab's own token is managed by the app: rotating it here would only break the tab. */}
                     {!mine && (
                       <div className="row">
-                        <Confirm
-                          label="Rotate"
-                          confirm="Replace the value"
-                          disabled={row.busy}
-                          onConfirm={() =>
-                            void row.run(async () => {
-                              const res = await session<{ token: string }>('POST', `/me/api-tokens/${t.id}/rotate`);
-                              setSecret({ title: `New value for ${t.name}. Copy it now: it is shown only once.`, value: res.token });
-                              list.reload();
-                            })
-                          }
-                        />
+                        {/* A connected app renews its own token. */}
+                        {!t.appHost && (
+                          <Confirm
+                            label="Rotate"
+                            confirm="Replace the value"
+                            disabled={row.busy}
+                            onConfirm={() =>
+                              void row.run(async () => {
+                                const res = await session<{ token: string }>('POST', `/me/api-tokens/${t.id}/rotate`);
+                                setSecret({ title: `New value for ${t.name}. Copy it now: it is shown only once.`, value: res.token });
+                                list.reload();
+                              })
+                            }
+                          />
+                        )}
                         <Confirm
                           label="Revoke"
-                          confirm="Revoke token"
+                          confirm={t.appHost ? 'Disconnect app' : 'Revoke token'}
                           disabled={row.busy}
                           onConfirm={() =>
                             void row.run(async () => {
@@ -125,11 +112,15 @@ export function Access({ username, onSignOut }: { username: string; onSignOut: (
           <SendLog />
           <section className="section">
             <h2>Connect an assistant</h2>
-            <p className="muted">Create a token, then give your MCP client this address. For Claude Code, run this with your token in place of mcp_…</p>
+            <p className="muted">
+              For ChatGPT and other apps that sign in with OAuth, add this address as a custom MCP server. The app then sends you here to choose what it may do.
+            </p>
+            <code>{endpoint}</code>
+            <p className="muted">For clients that take a token, create one first. In Claude Code, run this with your token in place of mcp_…</p>
             <code>{command}</code>
             <div className="row">
-              <CopyButton value={command} label="Copy command" />
               <CopyButton value={endpoint} label="Copy address" />
+              <CopyButton value={command} label="Copy command" />
             </div>
           </section>
           <Password />
@@ -148,55 +139,9 @@ export function Access({ username, onSignOut }: { username: string; onSignOut: (
           <Field label="Name">
             <input value={name} maxLength={64} placeholder="Claude on my laptop" onChange={(e) => setName(e.target.value)} required />
           </Field>
-          <fieldset>
-            <legend>What it may do</legend>
-            {SCOPES.map(([scope, title, hint]) => (
-              <label className="check" key={scope}>
-                <input
-                  type="checkbox"
-                  checked={scopes.includes(scope)}
-                  onChange={(e) => {
-                    setScopes(e.target.checked ? [...scopes, scope] : scopes.filter((s) => s !== scope));
-                    // Only a draft can be sent.
-                    if (scope === 'drafts:write' && !e.target.checked) setSendTo('none');
-                  }}
-                />
-                <span>
-                  <strong>{title}</strong>
-                  <small className="muted">{hint}</small>
-                </span>
-              </label>
-            ))}
-          </fieldset>
-          <fieldset>
-            <legend>Sending mail</legend>
-            {SEND_CHOICES.map(([value, title, hint]) => (
-              <label className="check" key={value}>
-                <input
-                  type="radio"
-                  name="send-to"
-                  checked={sendTo === value}
-                  disabled={value !== 'none' && !scopes.includes('drafts:write')}
-                  onChange={() => setSendTo(value)}
-                />
-                <span>
-                  <strong>{title}</strong>
-                  <small className="muted">{hint}</small>
-                </span>
-              </label>
-            ))}
-            {!scopes.includes('drafts:write') && <small className="muted">Sending needs “Write drafts”.</small>}
-          </fieldset>
-          {sendTo === 'anyone' && (
-            <Notice tone="warn" title="An email could trick an assistant">
-              <span>If a message it reads fools it, it could send your mail or files to a stranger. Only a daily limit would stop it.</span>
-            </Notice>
-          )}
-          <Field label="Expires (optional)">
-            <input type="date" value={expiry} onChange={(e) => setExpiry(e.target.value)} />
-          </Field>
+          <RightsFields rights={rights} onChange={setRights} />
           <Alert>{create.error}</Alert>
-          <button type="submit" className="primary" disabled={create.busy || scopes.length === 0}>
+          <button type="submit" className="primary" disabled={create.busy || rights.scopes.length === 0}>
             Create token
           </button>
         </form>

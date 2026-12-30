@@ -66,6 +66,49 @@ export interface ApiTokenDoc {
   /** Set by requireApiToken (step 4). */
   lastUsedAt: Date | null;
   revokedAt: Date | null;
+  /** Set for an app connected with OAuth (SPEC §1.8): `tokenHash` is then its current access token. */
+  oauth?: {
+    clientId: string;
+    /** The host of `clientId`, shown to the user. */
+    host: string;
+    /** The access token stops then; the connection itself lasts until `expiresAt` or `revokedAt`. */
+    accessExpiresAt: Date;
+  };
+}
+
+/** An approval waiting to be exchanged by the app, once, within a minute (SPEC §1.8). */
+export interface OAuthCodeDoc {
+  _id: ObjectId;
+  /** SHA-256 hex of the code. */
+  codeHash: string;
+  userId: ObjectId;
+  /** The id the connection (an ApiTokenDoc) will get, so that using the code twice can end it. */
+  grantId: ObjectId;
+  clientId: string;
+  clientHost: string;
+  name: string;
+  redirectUri: string;
+  /** PKCE, S256. */
+  codeChallenge: string;
+  scopes: Scope[];
+  sendTo: SendTo;
+  grantExpiresAt: Date | null;
+  expiresAt: Date;
+  usedAt: Date | null;
+  /** Someone presented it again. */
+  replayed: boolean;
+}
+
+/** One document per refresh token of a connected app. Used ones stay until they expire, to notice a second use. */
+export interface OAuthRefreshTokenDoc {
+  _id: ObjectId;
+  tokenHash: string;
+  userId: ObjectId;
+  grantId: ObjectId;
+  clientId: string;
+  createdAt: Date;
+  expiresAt: Date;
+  usedAt: Date | null;
 }
 
 /** A registered mailbox (SPEC §3). The app password is stored only encrypted. */
@@ -269,6 +312,8 @@ export interface Collections {
   users: Collection<UserDoc>;
   sessions: Collection<SessionDoc>;
   apiTokens: Collection<ApiTokenDoc>;
+  oauthCodes: Collection<OAuthCodeDoc>;
+  oauthRefreshTokens: Collection<OAuthRefreshTokenDoc>;
   mailboxes: Collection<MailboxDoc>;
   drafts: Collection<DraftDoc>;
   draftFiles: Collection<DraftFileDoc>;
@@ -288,6 +333,8 @@ export function collections(db: Db): Collections {
     users: db.collection<UserDoc>('users'),
     sessions: db.collection<SessionDoc>('sessions'),
     apiTokens: db.collection<ApiTokenDoc>('apiTokens'),
+    oauthCodes: db.collection<OAuthCodeDoc>('oauthCodes'),
+    oauthRefreshTokens: db.collection<OAuthRefreshTokenDoc>('oauthRefreshTokens'),
     mailboxes: db.collection<MailboxDoc>('mailboxes'),
     drafts: db.collection<DraftDoc>('drafts'),
     draftFiles: db.collection<DraftFileDoc>('draftFiles'),
@@ -319,6 +366,12 @@ export async function ensureIndexes(db: Db): Promise<void> {
     c.sessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, name: 'expiresAt_ttl' }),
     c.apiTokens.createIndex({ userId: 1 }, { name: 'userId' }),
     c.apiTokens.createIndex({ tokenHash: 1 }, { unique: true, name: 'tokenHash_unique' }),
+    c.oauthCodes.createIndex({ codeHash: 1 }, { unique: true, name: 'codeHash_unique' }),
+    c.oauthCodes.createIndex({ userId: 1 }, { name: 'userId' }),
+    c.oauthCodes.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, name: 'expiresAt_ttl' }),
+    c.oauthRefreshTokens.createIndex({ tokenHash: 1 }, { unique: true, name: 'tokenHash_unique' }),
+    c.oauthRefreshTokens.createIndex({ userId: 1 }, { name: 'userId' }),
+    c.oauthRefreshTokens.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, name: 'expiresAt_ttl' }),
     c.mailboxes.createIndex({ userId: 1, address: 1 }, { unique: true, name: 'userId_address_unique' }),
     c.drafts.createIndex({ userId: 1, updatedAt: -1 }, { name: 'userId_updatedAt' }),
     c.drafts.createIndex({ mailboxId: 1 }, { name: 'mailboxId' }),

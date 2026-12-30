@@ -438,6 +438,7 @@ describe('/me', () => {
         expect(items[0]).toEqual({
           id: a.id,
           name: 'first',
+          appHost: null,
           scopes: [...LLM_PRESET],
           sendTo: 'none',
           prefix: a.token.slice(0, 8),

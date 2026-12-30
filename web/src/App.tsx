@@ -3,6 +3,7 @@ import { ApiError, mail, refresh, session, signOut, watchSignOut } from './api.j
 import { Icon, Mark, type IconName } from './icons.js';
 import { Access } from './pages/Access.js';
 import { Admin } from './pages/Admin.js';
+import { Authorize } from './pages/Authorize.js';
 import { Contacts } from './pages/Contacts.js';
 import { Drafts } from './pages/Drafts.js';
 import { Inbox } from './pages/Inbox.js';
@@ -44,6 +45,8 @@ export function App() {
   /** Bumped to start another new draft when the address already says "new". */
   const [composed, setComposed] = useState(0);
   const [section, sub] = route.split('/');
+  /** An app asks to be connected (SPEC §1.8). */
+  const authorizing = route.startsWith('authorize?');
 
   const loadUser = async () => setUser((await session<{ username: string }>('GET', '/me')).username);
 
@@ -60,7 +63,7 @@ export function App() {
   // The Drafts screen reports its own count; elsewhere it is asked for here.
   useEffect(() => {
     if (!user) return setWaiting(0);
-    if (section === 'drafts' || section === 'admin') return;
+    if (authorizing || section === 'drafts' || section === 'admin') return;
     let current = true;
     const count = () =>
       void mail<{ items: Draft[] }>('GET', '/drafts').then(
@@ -74,7 +77,7 @@ export function App() {
       current = false;
       window.removeEventListener('focus', count);
     };
-  }, [user, section]);
+  }, [user, section, authorizing]);
 
   useEffect(() => {
     document.title = waiting ? `(${waiting}) MCPost` : 'MCPost';
@@ -93,10 +96,11 @@ export function App() {
     return (
       <SignIn
         startError={error}
+        connecting={authorizing}
         onSignedIn={async () => {
           setError(undefined);
-          // A link to one draft, from an assistant, survives signing in.
-          if (!window.location.hash.startsWith('#/drafts/')) window.location.hash = '#/inbox';
+          // A link to one draft, from an assistant, survives signing in. So does an app asking to be connected.
+          if (!/^#\/(drafts\/|authorize\?)/.test(window.location.hash)) window.location.hash = '#/inbox';
           await loadUser();
         }}
       />
@@ -118,6 +122,8 @@ export function App() {
       (err: unknown) => setError(message(err)),
     );
   };
+
+  if (authorizing) return <Authorize query={route.slice('authorize?'.length)} username={user} onSwitch={leave} />;
 
   return (
     <div className="shell">

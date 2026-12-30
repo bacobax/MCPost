@@ -8,6 +8,7 @@ import type { DraftService } from './services/drafts.js';
 import type { ThreadService } from './services/threads.js';
 import type { ContactService } from './services/contacts.js';
 import type { UploadService } from './services/uploads.js';
+import type { OAuthService } from './services/oauth.js';
 import type { UploadGrantDoc } from './db/collections.js';
 import type { Watcher } from './services/watcher.js';
 import type { EventBus } from './lib/events.js';
@@ -36,6 +37,8 @@ declare module 'fastify' {
     uploadService: UploadService;
     /** The user's address book (src/services/contacts.ts). */
     contactService: ContactService;
+    /** Connecting apps with OAuth (src/services/oauth.ts). null without a public address (SPEC §1.8). */
+    oauthService: OAuthService | null;
     /** Follows mailboxes with active threads (src/services/watcher.ts). */
     watcher: Watcher;
     /** Counts one tracked conversation against the user's limit; throws 429 (SPEC §9). */
@@ -73,5 +76,7 @@ declare module 'fastify' {
      * scope can never leave a route open to every token.
      */
     perToolScopes?: boolean;
+    /** true = tokens of apps connected with OAuth work here (SPEC §1.8). They are issued for /mcp and nothing else. */
+    acceptsOAuth?: boolean;
   }
 }

@@ -25,6 +25,21 @@ describe('loadConfig', () => {
     });
   });
 
+  it('finds its public address, for connecting apps (SPEC §1.8)', () => {
+    const url = (env: Record<string, string>) => loadConfig({ ...REQUIRED, ...env }).publicUrl;
+    const production = { NODE_ENV: 'production' };
+    expect(url({ PORT: '4000' })).toBe('http://localhost:4000');
+    expect(url(production)).toBeNull();
+    expect(url({ ...production, PUBLIC_URL: 'https://mail.example.com/' })).toBe('https://mail.example.com');
+    const vercel = { ...production, VERCEL_PROJECT_PRODUCTION_URL: 'mcpost.vercel.app' };
+    expect(url({ ...vercel, VERCEL_ENV: 'production' })).toBe('https://mcpost.vercel.app');
+    expect(url({ ...vercel, VERCEL_ENV: 'preview' })).toBeNull();
+    expect(url({ ...vercel, VERCEL_ENV: 'production', PUBLIC_URL: 'https://mail.example.com' })).toBe('https://mail.example.com');
+    for (const bad of ['http://mail.example.com', 'https://mail.example.com/app', 'mail.example.com', 'https://u:p@mail.example.com']) {
+      expect(() => url({ PUBLIC_URL: bad }), bad).toThrow(/PUBLIC_URL/);
+    }
+  });
+
   it('rejects a short admin token without echoing it', () => {
     expect(() => loadConfig({ ...REQUIRED, ADMIN_TOKEN: 'short-secret' })).toThrow(/ADMIN_TOKEN must be at least 32/);
     try {
