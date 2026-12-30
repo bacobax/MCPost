@@ -153,6 +153,7 @@ A browser front end (`web/`, React, built with Vite) served by the same process 
 - **Narrow windows** show the navigation as icons; on phones it is a row of tabs, and Inbox, Tracked and Drafts show either the list or one item.
 - **Admin screen** lists users and invites with status filters and optional grouping, shows one user's mailboxes and tokens (§1.5), and can delete both for good (§1.2). Deleting a user asks for the username.
 - `/app/#/drafts/<id>` opens that draft, also through signing in. The MCP tools hand it out (§8). If the draft isn't there the app says so and opens no other. It carries no credential and does nothing by itself.
+- **Language:** Italian, whatever the browser asks for, until the user picks English with the `IT` / `EN` switch: in the sidebar, on the sign-in, admin and consent screens, and on phones at the top of Contacts, Mailboxes and API access. The choice is stored in that browser and keeps what is being typed. Dates and numbers follow it. The API and MCP stay in English; the app translates server errors by their code (§9.1), and shows an unknown one as it came.
 - Dark theme only.
 - Email content is shown as text, never as HTML (§8.1). The pages are sent with a Content-Security-Policy that allows only this origin, so no inline script and no framing.
 - Routing uses the URL fragment (`/app/#/drafts`), because the API owns the plain paths.

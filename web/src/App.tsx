@@ -11,15 +11,16 @@ import { Mailboxes } from './pages/Mailboxes.js';
 import { SignIn } from './pages/SignIn.js';
 import { Threads } from './pages/Threads.js';
 import type { Draft, Reply } from './types.js';
-import { Alert, mayLeave, message } from './ui.js';
+import { tr, useLang } from './lang.js';
+import { Alert, LanguageSwitch, mayLeave, message } from './ui.js';
 
-const PAGES: readonly (readonly [id: string, label: string, short: string, icon: IconName])[] = [
-  ['inbox', 'Inbox', 'Inbox', 'inbox'],
-  ['tracked', 'Tracked', 'Tracked', 'thread'],
-  ['drafts', 'Drafts', 'Drafts', 'drafts'],
-  ['contacts', 'Contacts', 'Contacts', 'contacts'],
-  ['mailboxes', 'Mailboxes', 'Mailboxes', 'mailboxes'],
-  ['access', 'API access', 'Access', 'key'],
+const pages = (): readonly (readonly [id: string, label: string, short: string, icon: IconName])[] => [
+  ['inbox', tr('Posta in arrivo', 'Inbox'), tr('Posta', 'Inbox'), 'inbox'],
+  ['tracked', tr('Seguite', 'Tracked'), tr('Seguite', 'Tracked'), 'thread'],
+  ['drafts', tr('Bozze', 'Drafts'), tr('Bozze', 'Drafts'), 'drafts'],
+  ['contacts', tr('Contatti', 'Contacts'), tr('Contatti', 'Contacts'), 'contacts'],
+  ['mailboxes', tr('Caselle', 'Mailboxes'), tr('Caselle', 'Mailboxes'), 'mailboxes'],
+  ['access', tr('Accesso API', 'API access'), tr('Accesso', 'Access'), 'key'],
 ];
 
 /** Hash routing: the API owns the plain paths (/drafts, /threads…), so the app never uses them. */
@@ -35,11 +36,12 @@ function useRoute() {
 }
 
 export function App() {
+  useLang();
   const route = useRoute();
   /** undefined = still finding out, null = signed out. */
   const [user, setUser] = useState<string | null>();
   const [reply, setReply] = useState<Reply | null>(null);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<unknown>();
   /** Drafts an assistant has asked to send. Shown on every screen: it is the one thing waiting on the person. */
   const [waiting, setWaiting] = useState(0);
   /** Bumped to start another new draft when the address already says "new". */
@@ -55,7 +57,7 @@ export function App() {
     refresh()
       .then(loadUser)
       .catch((err: unknown) => {
-        if (!(err instanceof ApiError) || err.status !== 401) setError(message(err));
+        if (!(err instanceof ApiError) || err.status !== 401) setError(err);
         setUser(null);
       });
   }, []);
@@ -87,7 +89,7 @@ export function App() {
   if (route === 'admin') return <Admin />;
   if (user === undefined) {
     return (
-      <div className="booting" role="status" aria-label="Loading">
+      <div className="booting" role="status" aria-label={tr('Caricamento', 'Loading')}>
         <Mark size={44} />
       </div>
     );
@@ -95,7 +97,7 @@ export function App() {
   if (user === null) {
     return (
       <SignIn
-        startError={error}
+        startError={error === undefined ? undefined : message(error)}
         connecting={authorizing}
         onSignedIn={async () => {
           setError(undefined);
@@ -107,7 +109,7 @@ export function App() {
     );
   }
 
-  const page = PAGES.find(([id]) => id === section)?.[0] ?? 'inbox';
+  const page = pages().find(([id]) => id === section)?.[0] ?? 'inbox';
   const replyTo = (next: Reply) => {
     setReply(next);
     window.location.hash = '#/drafts';
@@ -119,7 +121,7 @@ export function App() {
     if (!mayLeave()) return;
     void signOut().then(
       () => setUser(null),
-      (err: unknown) => setError(message(err)),
+      (err: unknown) => setError(err),
     );
   };
 
@@ -127,7 +129,7 @@ export function App() {
 
   return (
     <div className="shell">
-      <nav className="rail" aria-label="Main">
+      <nav className="rail" aria-label={tr('Principale', 'Main')}>
         <div className="brand">
           <Mark />
           <span>MCPost</span>
@@ -135,41 +137,42 @@ export function App() {
         <a
           className="button primary compose"
           href="#/drafts/new"
-          aria-label="New draft"
-          title="New draft"
+          aria-label={tr('Nuova bozza', 'New draft')}
+          title={tr('Nuova bozza', 'New draft')}
           onClick={(e) => {
             if (!mayLeave()) return e.preventDefault();
             if (route === 'drafts/new') setComposed((n) => n + 1);
           }}
         >
           <Icon name="plus" />
-          <span>New draft</span>
+          <span>{tr('Nuova bozza', 'New draft')}</span>
         </a>
         <div className="destinations">
-          {PAGES.map(([id, label, short, icon]) => (
+          {pages().map(([id, label, short, icon]) => (
             <a key={id} href={`#/${id}`} title={label} aria-current={id === page ? 'page' : undefined} onClick={leaveTo(id)}>
               <Icon name={icon} size={20} />
               <span className="wide">{label}</span>
               <span className="narrow">{short}</span>
               {id === 'drafts' && waiting > 0 && (
-                <span className="badge ask" aria-label={`${waiting} waiting for you to send`}>
+                <span className="badge ask" aria-label={tr(`${waiting} in attesa che tu invii`, `${waiting} waiting for you to send`)}>
                   {waiting}
                 </span>
               )}
             </a>
           ))}
         </div>
+        <LanguageSwitch />
         <div className="account">
           <span className="name" title={user}>
             {user}
           </span>
-          <button type="button" className="quiet icon-only" aria-label="Sign out" title="Sign out" onClick={leave}>
+          <button type="button" className="quiet icon-only" aria-label={tr('Esci', 'Sign out')} title={tr('Esci', 'Sign out')} onClick={leave}>
             <Icon name="signout" />
           </button>
         </div>
       </nav>
       <main>
-        <Alert>{error}</Alert>
+        <Alert>{error !== undefined && message(error)}</Alert>
         {page === 'inbox' && <Inbox onReply={replyTo} />}
         {page === 'tracked' && <Threads onReply={replyTo} />}
         {page === 'drafts' && (

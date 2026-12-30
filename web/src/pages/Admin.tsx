@@ -1,7 +1,8 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { admin } from '../api.js';
 import { Mark } from '../icons.js';
-import { Alert, Confirm, Field, Secret, Segmented, Skeleton, notify, useAction, useLoad, when } from '../ui.js';
+import { locale, tr } from '../lang.js';
+import { Alert, Confirm, Field, LanguageSwitch, Secret, Segmented, Skeleton, notify, useAction, useLoad, when } from '../ui.js';
 import type { SendTo } from '../types.js';
 import { SendTag } from './Sending.js';
 
@@ -42,7 +43,18 @@ const INVITE_STATUSES: InviteStatus[] = ['open', 'used', 'expired', 'revoked'];
 const USER_STATUSES = ['enabled', 'disabled'] as const;
 const statusOf = (u: User) => (u.disabled ? 'disabled' : 'enabled');
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const date = (iso: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—');
+/** What a status is called on screen. */
+const statusLabel = (status: InviteStatus | (typeof USER_STATUSES)[number] | 'all') =>
+  ({
+    all: tr('Tutti', 'All'),
+    open: tr('Aperto', 'Open'),
+    used: tr('Usato', 'Used'),
+    expired: tr('Scaduto', 'Expired'),
+    revoked: tr('Revocato', 'Revoked'),
+    enabled: tr('Attivo', 'Enabled'),
+    disabled: tr('Disattivato', 'Disabled'),
+  })[status];
+const date = (iso: string | null) => (iso ? new Date(iso).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' }) : '—');
 
 /** The admin token lives in this component's state only: leaving the screen or reloading forgets it. */
 export function Admin() {
@@ -64,19 +76,20 @@ export function Admin() {
         <main className="narrow">
           <div className="hero">
             <Mark size={40} />
-            <h1>Server admin</h1>
+            <h1>{tr('Amministrazione del server', 'Server admin')}</h1>
+            <LanguageSwitch />
           </div>
           <form className="panel" onSubmit={submit}>
-            <Field label="Admin token" hint="The ADMIN_TOKEN set on the server. Kept only while this screen is open.">
+            <Field label={tr('Token di amministrazione', 'Admin token')} hint={tr('L’ADMIN_TOKEN impostato sul server. Viene tenuto solo finché questa schermata è aperta.', 'The ADMIN_TOKEN set on the server. Kept only while this screen is open.')}>
               <input type="password" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" required />
             </Field>
             <Alert>{login.error}</Alert>
             <button type="submit" className="primary" disabled={login.busy}>
-              Continue
+              {tr('Continua', 'Continue')}
             </button>
           </form>
           <a className="muted center" href="#/">
-            Back to the app
+            {tr('Torna all’app', 'Back to the app')}
           </a>
         </main>
       </div>
@@ -94,21 +107,22 @@ function Console({ adminKey }: { adminKey: string }) {
     <div className="console">
       <header className="page-head">
         <div>
-          <h1>Server admin</h1>
-          <p className="muted">Accounts and invites. This key can’t read anyone’s mail.</p>
+          <h1>{tr('Amministrazione del server', 'Server admin')}</h1>
+          <p className="muted">{tr('Account e inviti. Questa chiave non può leggere la posta di nessuno.', 'Accounts and invites. This key can’t read anyone’s mail.')}</p>
         </div>
         <div className="row">
+          <LanguageSwitch />
           <button type="button" onClick={() => (invites.reload(), users.reload())}>
-            Refresh
+            {tr('Aggiorna', 'Refresh')}
           </button>
           <a className="button" href="#/">
-            Leave admin
+            {tr('Esci dall’amministrazione', 'Leave admin')}
           </a>
         </div>
       </header>
       <div className="stack">
         <Segmented
-          label="Section"
+          label={tr('Sezione', 'Section')}
           value={tab}
           onChange={setTab}
           options={(['users', 'invites'] as const).map(
@@ -116,7 +130,7 @@ function Console({ adminKey }: { adminKey: string }) {
               [
                 t,
                 <>
-                  {cap(t)} <span className="count">{(t === 'users' ? users.data : invites.data)?.length ?? '…'}</span>
+                  {t === 'users' ? tr('Utenti', 'Users') : tr('Inviti', 'Invites')} <span className="count">{(t === 'users' ? users.data : invites.data)?.length ?? '…'}</span>
                 </>,
               ] as const,
           )}
@@ -133,7 +147,7 @@ function Console({ adminKey }: { adminKey: string }) {
 }
 
 /** Status filter chips with counts, an optional grouping by status, and the items themselves. */
-function Grouped<T, S extends string>(props: {
+function Grouped<T, S extends InviteStatus | (typeof USER_STATUSES)[number]>(props: {
   items: T[] | undefined;
   statuses: readonly S[];
   statusOf: (item: T) => S;
@@ -144,7 +158,7 @@ function Grouped<T, S extends string>(props: {
   const [filter, setFilter] = useState<S | 'all'>('all');
   const [grouped, setGrouped] = useState(false);
   const [search, setSearch] = useState('');
-  if (!props.items) return <Skeleton rows={4} label="Loading" />;
+  if (!props.items) return <Skeleton rows={4} label={tr('Caricamento', 'Loading')} />;
 
   const searched = props.matches && search ? props.items.filter((i) => props.matches!(i, search.toLowerCase())) : props.items;
   const shown = filter === 'all' ? searched : searched.filter((i) => props.statusOf(i) === filter);
@@ -152,21 +166,21 @@ function Grouped<T, S extends string>(props: {
   return (
     <>
       <div className="line">
-        <div className="chips" role="group" aria-label="Filter by status">
+        <div className="chips" role="group" aria-label={tr('Filtra per stato', 'Filter by status')}>
           {(['all', ...props.statuses] as (S | 'all')[]).map((s) => (
             <button type="button" key={s} aria-pressed={filter === s} onClick={() => setFilter(s)}>
-              {cap(s)}{' '}
+              {statusLabel(s)}{' '}
               <span className="count">{s === 'all' ? searched.length : searched.filter((i) => props.statusOf(i) === s).length}</span>
             </button>
           ))}
         </div>
         <div className="row">
           {props.matches && (
-            <input type="search" placeholder="Search by name" aria-label="Search by name" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <input type="search" placeholder={tr('Cerca per nome', 'Search by name')} aria-label={tr('Cerca per nome', 'Search by name')} value={search} onChange={(e) => setSearch(e.target.value)} />
           )}
           <label className="check">
             <input type="checkbox" checked={grouped} onChange={(e) => setGrouped(e.target.checked)} />
-            <span>Group by status</span>
+            <span>{tr('Raggruppa per stato', 'Group by status')}</span>
           </label>
         </div>
       </div>
@@ -178,7 +192,7 @@ function Grouped<T, S extends string>(props: {
           return group.length === 0 ? null : (
             <section className="group" key={status}>
               <h3>
-                {cap(status)} <span className="count">{group.length}</span>
+                {statusLabel(status)} <span className="count">{group.length}</span>
               </h3>
               {props.children(group)}
             </section>
@@ -199,33 +213,33 @@ function Invites(props: { adminKey: string; invites: Invite[] | undefined; users
       notify(done);
       props.onChange();
     });
-  const nameOf = (id: string) => props.users.find((u) => u.id === id)?.username ?? 'a deleted user';
+  const nameOf = (id: string) => props.users.find((u) => u.id === id)?.username ?? tr('un utente eliminato', 'a deleted user');
 
   return (
     <section className="section">
       <div className="line">
-        <h2>Invites</h2>
+        <h2>{tr('Inviti', 'Invites')}</h2>
         <button
           type="button"
           className="primary"
           disabled={action.busy}
-          onClick={() => run(async () => setCode((await admin<{ code: string }>(props.adminKey, 'POST', '/admin/invites')).code), 'Invite created')}
+          onClick={() => run(async () => setCode((await admin<{ code: string }>(props.adminKey, 'POST', '/admin/invites')).code), tr('Invito creato', 'Invite created'))}
         >
-          Create invite
+          {tr('Crea invito', 'Create invite')}
         </button>
       </div>
-      {code && <Secret key={code} title="New invite code. Shown only once." value={code} />}
+      {code && <Secret key={code} title={tr('Nuovo codice di invito. Viene mostrato una volta sola.', 'New invite code. Shown only once.')} value={code} />}
       <Alert>{action.error}</Alert>
-      <Grouped items={props.invites} statuses={INVITE_STATUSES} statusOf={(i) => i.status} empty="No invites here.">
+      <Grouped items={props.invites} statuses={INVITE_STATUSES} statusOf={(i) => i.status} empty={tr('Nessun invito qui.', 'No invites here.')}>
         {(items) => (
           <div className="scroll">
             <table>
               <thead>
                 <tr>
-                  <th scope="col">Created</th>
-                  <th scope="col">Details</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Actions</th>
+                  <th scope="col">{tr('Creato', 'Created')}</th>
+                  <th scope="col">{tr('Dettagli', 'Details')}</th>
+                  <th scope="col">{tr('Stato', 'Status')}</th>
+                  <th scope="col">{tr('Azioni', 'Actions')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -233,13 +247,13 @@ function Invites(props: { adminKey: string; invites: Invite[] | undefined; users
                   <tr key={i.id}>
                     <th scope="row">{date(i.createdAt)}</th>
                     <td>
-                      {i.status === 'used' && `Used by ${nameOf(i.usedBy ?? '')}, ${date(i.usedAt)}`}
-                      {i.status === 'open' && `Expires ${date(i.expiresAt)}`}
-                      {i.status === 'expired' && `Expired ${date(i.expiresAt)}`}
-                      {i.status === 'revoked' && `Revoked ${date(i.revokedAt)}`}
+                      {i.status === 'used' && `${tr('Usato da', 'Used by')} ${nameOf(i.usedBy ?? '')}, ${date(i.usedAt)}`}
+                      {i.status === 'open' && `${tr('Scade il', 'Expires')} ${date(i.expiresAt)}`}
+                      {i.status === 'expired' && `${tr('Scaduto il', 'Expired')} ${date(i.expiresAt)}`}
+                      {i.status === 'revoked' && `${tr('Revocato il', 'Revoked')} ${date(i.revokedAt)}`}
                     </td>
                     <td>
-                      <span className={PILL[i.status]}>{cap(i.status)}</span>
+                      <span className={PILL[i.status]}>{statusLabel(i.status)}</span>
                     </td>
                     <td>
                       <div className="row">
@@ -247,16 +261,16 @@ function Invites(props: { adminKey: string; invites: Invite[] | undefined; users
                           <button
                             type="button"
                             disabled={action.busy}
-                            onClick={() => run(() => admin(props.adminKey, 'DELETE', `/admin/invites/${i.id}`), 'Invite revoked')}
+                            onClick={() => run(() => admin(props.adminKey, 'DELETE', `/admin/invites/${i.id}`), tr('Invito revocato', 'Invite revoked'))}
                           >
-                            Revoke
+                            {tr('Revoca', 'Revoke')}
                           </button>
                         )}
                         <Confirm
-                          label="Delete"
-                          confirm="Delete for good"
+                          label={tr('Elimina', 'Delete')}
+                          confirm={tr('Elimina definitivamente', 'Delete for good')}
                           disabled={action.busy}
-                          onConfirm={() => run(() => admin(props.adminKey, 'DELETE', `/admin/invites/${i.id}?permanent=true`), 'Invite deleted')}
+                          onConfirm={() => run(() => admin(props.adminKey, 'DELETE', `/admin/invites/${i.id}?permanent=true`), tr('Invito eliminato', 'Invite deleted'))}
                         />
                       </div>
                     </td>
@@ -276,13 +290,13 @@ function Users(props: { adminKey: string; users: User[] | undefined; onChange: (
 
   return (
     <section className="section">
-      <h2>Users</h2>
+      <h2>{tr('Utenti', 'Users')}</h2>
       <Grouped
         items={props.users}
         statuses={USER_STATUSES}
         statusOf={statusOf}
         matches={(u, search) => u.username.includes(search)}
-        empty="No users here."
+        empty={tr('Nessun utente qui.', 'No users here.')}
       >
         {(items) => (
           <ul className="people">
@@ -293,8 +307,8 @@ function Users(props: { adminKey: string; users: User[] | undefined; onChange: (
                     {u.username.charAt(0).toUpperCase()}
                   </span>
                   <span className="who">{u.username}</span>
-                  <span className="muted small">Joined {when(u.createdAt)}</span>
-                  <span className={PILL[statusOf(u)]}>{cap(statusOf(u))}</span>
+                  <span className="muted small">{tr('Iscrizione:', 'Joined')} {when(u.createdAt)}</span>
+                  <span className={PILL[statusOf(u)]}>{statusLabel(statusOf(u))}</span>
                 </button>
                 {open === u.id && <Person adminKey={props.adminKey} id={u.id} onChange={props.onChange} />}
               </li>
@@ -314,7 +328,7 @@ function Person(props: { adminKey: string; id: string; onChange: () => void }) {
   const [typed, setTyped] = useState('');
   const [old, setOld] = useState(false);
   const user = detail.data;
-  if (!user) return detail.error ? <Alert>{detail.error}</Alert> : <Skeleton rows={3} label="Loading the account" />;
+  if (!user) return detail.error ? <Alert>{detail.error}</Alert> : <Skeleton rows={3} label={tr('Caricamento dell’account', 'Loading the account')} />;
 
   const live = (t: UserDetail['apiTokens'][number]) => !t.revokedAt && (!t.expiresAt || new Date(t.expiresAt) > new Date());
   const tokens = user.apiTokens.filter((t) => old || live(t));
@@ -323,7 +337,7 @@ function Person(props: { adminKey: string; id: string; onChange: () => void }) {
   const setDisabled = (disabled: boolean) =>
     void action.run(async () => {
       await admin(props.adminKey, 'PATCH', `/admin/users/${user.id}`, { disabled });
-      notify(disabled ? `${user.username} disabled` : `${user.username} enabled`);
+      notify(disabled ? tr(`${user.username}: account disattivato`, `${user.username} disabled`) : tr(`${user.username}: account riattivato`, `${user.username} enabled`));
       props.onChange();
       detail.reload();
     });
@@ -332,7 +346,7 @@ function Person(props: { adminKey: string; id: string; onChange: () => void }) {
     event.preventDefault();
     void action.run(async () => {
       await admin(props.adminKey, 'DELETE', `/admin/users/${user.id}`);
-      notify(`${user.username} deleted`);
+      notify(tr(`${user.username}: account eliminato`, `${user.username} deleted`));
       props.onChange();
     });
   };
@@ -341,27 +355,27 @@ function Person(props: { adminKey: string; id: string; onChange: () => void }) {
     <div className="person-detail">
       <dl>
         <div>
-          <dt>Joined</dt>
+          <dt>{tr('Iscrizione', 'Joined')}</dt>
           <dd>{date(user.createdAt)}</dd>
         </div>
         <div>
-          <dt>Drafts</dt>
+          <dt>{tr('Bozze', 'Drafts')}</dt>
           <dd>{user.counts.drafts}</dd>
         </div>
         <div>
-          <dt>Tracked threads</dt>
+          <dt>{tr('Conversazioni seguite', 'Tracked threads')}</dt>
           <dd>{user.counts.threads}</dd>
         </div>
         <div>
-          <dt>User id</dt>
+          <dt>{tr('ID utente', 'User id')}</dt>
           <dd>{user.id}</dd>
         </div>
       </dl>
 
       <h3>
-        Mailboxes <span className="count">{user.mailboxes.length}</span>
+        {tr('Caselle', 'Mailboxes')} <span className="count">{user.mailboxes.length}</span>
       </h3>
-      {user.mailboxes.length === 0 && <p className="muted">None registered.</p>}
+      {user.mailboxes.length === 0 && <p className="muted">{tr('Nessuna aggiunta.', 'None registered.')}</p>}
       {user.mailboxes.map((m) => (
         <div className="item" key={m.id}>
           <div>
@@ -369,25 +383,25 @@ function Person(props: { adminKey: string; id: string; onChange: () => void }) {
             <span className="meta muted small">
               <span>{cap(m.provider)}</span>
               {m.label && <span>{m.label}</span>}
-              <span>Added {date(m.createdAt)}</span>
+              <span>{tr('Aggiunta il', 'Added')} {date(m.createdAt)}</span>
             </span>
           </div>
-          <span className={m.watching ? 'pill good' : 'pill'}>{m.watching ? 'Watching' : 'Not watching'}</span>
+          <span className={m.watching ? 'pill good' : 'pill'}>{m.watching ? tr('Controllo attivo', 'Watching') : tr('Controllo non attivo', 'Not watching')}</span>
         </div>
       ))}
 
       <div className="line">
         <h3>
-          API tokens <span className="count">{user.apiTokens.length - inactive}</span>
+          {tr('Token API', 'API tokens')} <span className="count">{user.apiTokens.length - inactive}</span>
         </h3>
         {inactive > 0 && (
           <label className="check">
             <input type="checkbox" checked={old} onChange={(e) => setOld(e.target.checked)} />
-            <span>Show {inactive} revoked or expired</span>
+            <span>{tr(`Mostra revocati o scaduti (${inactive})`, `Show ${inactive} revoked or expired`)}</span>
           </label>
         )}
       </div>
-      {tokens.length === 0 && <p className="muted">No active tokens.</p>}
+      {tokens.length === 0 && <p className="muted">{tr('Nessun token attivo.', 'No active tokens.')}</p>}
       {tokens.map((t) => (
         <div className="item" key={t.id}>
           <div>
@@ -396,10 +410,10 @@ function Person(props: { adminKey: string; id: string; onChange: () => void }) {
               <SendTag sendTo={t.sendTo} />
             </strong>
             <span className="meta muted small">
-              {t.appHost ? <span>Connected app: {t.appHost}</span> : <code>{t.prefix}…</code>}
-              <span>Created {date(t.createdAt)}</span>
-              <span>{t.lastUsedAt ? `Used ${date(t.lastUsedAt)}` : 'Never used'}</span>
-              {t.expiresAt && <span>Expires {date(t.expiresAt)}</span>}
+              {t.appHost ? <span>{tr('App collegata:', 'Connected app:')} {t.appHost}</span> : <code>{t.prefix}…</code>}
+              <span>{tr('Creato il', 'Created')} {date(t.createdAt)}</span>
+              <span>{t.lastUsedAt ? `${tr('Ultimo uso:', 'Used')} ${date(t.lastUsedAt)}` : tr('Mai usato', 'Never used')}</span>
+              {t.expiresAt && <span>{tr('Scadenza:', 'Expires')} {date(t.expiresAt)}</span>}
             </span>
             <span className="scopes">
               {t.scopes.map((s) => (
@@ -409,7 +423,7 @@ function Person(props: { adminKey: string; id: string; onChange: () => void }) {
               ))}
             </span>
           </div>
-          {!live(t) && <span className="pill bad">{t.revokedAt ? 'Revoked' : 'Expired'}</span>}
+          {!live(t) && <span className="pill bad">{t.revokedAt ? tr('Revocato', 'Revoked') : tr('Scaduto', 'Expired')}</span>}
         </div>
       ))}
 
@@ -417,32 +431,34 @@ function Person(props: { adminKey: string; id: string; onChange: () => void }) {
       <div className="line actions">
         <div>
           <button type="button" disabled={action.busy} onClick={() => setDisabled(!user.disabled)}>
-            {user.disabled ? 'Enable account' : 'Disable account'}
+            {user.disabled ? tr('Riattiva account', 'Enable account') : tr('Disattiva account', 'Disable account')}
           </button>{' '}
-          <span className="muted small">{user.disabled ? 'They sign in again afterwards.' : 'Ends their sessions and revokes their tokens.'}</span>
+          <span className="muted small">{user.disabled ? tr('Poi dovrà accedere di nuovo.', 'They sign in again afterwards.') : tr('Chiude le sue sessioni e revoca i suoi token.', 'Ends their sessions and revokes their tokens.')}</span>
         </div>
         {!deleting && (
           <button type="button" className="danger" onClick={() => setDeleting(true)}>
-            Delete user…
+            {tr('Elimina utente…', 'Delete user…')}
           </button>
         )}
       </div>
       {deleting && (
         <form className="notice bad" onSubmit={remove}>
-          <strong>Delete {user.username} for good?</strong>
+          <strong>{tr(`Eliminare ${user.username} definitivamente?`, `Delete ${user.username} for good?`)}</strong>
           <span>
-            Removes the account, {user.mailboxes.length} mailbox(es) with stored passwords, {user.apiTokens.length} API token(s),{' '}
-            {user.counts.drafts} draft(s) and {user.counts.threads} tracked thread(s). It can’t be undone. Mail at the providers is not touched.
+            {tr(
+              `Rimuove l’account e tutto ciò che contiene. Caselle con le password salvate: ${user.mailboxes.length}; token API: ${user.apiTokens.length}; bozze: ${user.counts.drafts}; conversazioni seguite: ${user.counts.threads}. Non si può annullare. La posta presso i provider non viene toccata.`,
+              `Removes the account, ${user.mailboxes.length} mailbox(es) with stored passwords, ${user.apiTokens.length} API token(s), ${user.counts.drafts} draft(s) and ${user.counts.threads} tracked thread(s). It can’t be undone. Mail at the providers is not touched.`,
+            )}
           </span>
-          <Field label={`Type ${user.username} to confirm`}>
+          <Field label={tr(`Scrivi ${user.username} per confermare`, `Type ${user.username} to confirm`)}>
             <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
           </Field>
           <div className="row">
             <button type="submit" className="danger" disabled={action.busy || typed !== user.username}>
-              Delete user
+              {tr('Elimina utente', 'Delete user')}
             </button>
             <button type="button" onClick={() => (setDeleting(false), setTyped(''))}>
-              Cancel
+              {tr('Annulla', 'Cancel')}
             </button>
           </div>
         </form>

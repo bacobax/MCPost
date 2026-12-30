@@ -1,8 +1,9 @@
 import { useEffect, useState, type KeyboardEvent as ListKeyEvent } from 'react';
 import { ApiError, download, mail } from '../api.js';
 import { Icon } from '../icons.js';
+import { tr } from '../lang.js';
 import type { Mailbox, Message, Organized, Reply, Summary } from '../types.js';
-import { Alert, Avatar, Empty, Segmented, Skeleton, displayName, emailOf, fullDate, message as messageOf, notify, size, useAction, useLoad, when } from '../ui.js';
+import { Alert, Avatar, Empty, Segmented, Skeleton, displayName, emailOf, fullDate, message as messageOf, noSubject, notify, size, useAction, useLoad, when } from '../ui.js';
 
 /** How many of the newest messages are loaded per mailbox. */
 const PER_MAILBOX = 30;
@@ -10,7 +11,7 @@ const PER_MAILBOX = 30;
 interface Account {
   box: Mailbox;
   items: Summary[];
-  error?: string;
+  error?: unknown;
 }
 
 const keyOf = (m: Summary) => `${m.mailboxId}/${m.folder}/${m.uid}`;
@@ -18,12 +19,12 @@ const urlOf = (m: Summary) => `/mailboxes/${m.mailboxId}/messages/${m.uid}?folde
 /** What a mailbox is called where there is little room. */
 const shortName = (box: Mailbox) => box.label || box.address.split('@')[0]!;
 
-const REFUSED: Record<string, string> = {
-  not_found: 'That message has already moved. Refresh the list.',
-  folder_not_found: 'This mailbox has no folder to move it to. Do it in webmail.',
-  refused: 'The mail provider refused to move it.',
-  move_not_supported: 'This mail provider can’t move messages safely. Do it in webmail.',
-};
+const refusals = (): Record<string, string> => ({
+  not_found: tr('Quel messaggio è già stato spostato. Aggiorna l’elenco.', 'That message has already moved. Refresh the list.'),
+  folder_not_found: tr('Questa casella non ha una cartella in cui spostarlo. Fallo dalla webmail.', 'This mailbox has no folder to move it to. Do it in webmail.'),
+  refused: tr('Il provider di posta ha rifiutato di spostarlo.', 'The mail provider refused to move it.'),
+  move_not_supported: tr('Questo provider di posta non può spostare i messaggi in modo sicuro. Fallo dalla webmail.', 'This mail provider can’t move messages safely. Do it in webmail.'),
+});
 
 /** Read/unread, archive, trash or move one message. Nothing is deleted for good (SPEC §4.3). */
 async function organize(ref: { mailboxId: string; folder: string; uid: number }, action: 'mark_read' | 'mark_unread' | 'archive' | 'trash' | 'move', to?: string) {
@@ -33,11 +34,11 @@ async function organize(ref: { mailboxId: string; folder: string; uid: number },
     messages: [{ mailboxId: ref.mailboxId, folder: ref.folder, uid: ref.uid }],
   }).catch((err: unknown) => {
     // A whole mailbox that can't do it is refused as a request, not per message.
-    const known = err instanceof ApiError ? REFUSED[err.code] : undefined;
+    const known = err instanceof ApiError ? refusals()[err.code] : undefined;
     throw known ? new Error(known) : err;
   });
   const failed = res.errors[0];
-  if (failed) throw new Error(REFUSED[failed.error] ?? `That didn’t work (${failed.error}).`);
+  if (failed) throw new Error(refusals()[failed.error] ?? tr(`Non ha funzionato (${failed.error}).`, `That didn’t work (${failed.error}).`));
   return res.items[0];
 }
 
@@ -67,7 +68,7 @@ export function Inbox({ onReply }: { onReply: (reply: Reply) => void }) {
           const res = await mail<{ items: Summary[] }>('GET', `/mailboxes/${box.id}/messages?limit=${PER_MAILBOX}&unread=${unread}`);
           return { box, items: res.items };
         } catch (err) {
-          return { box, items: [], error: messageOf(err) };
+          return { box, items: [], error: err };
         }
       }),
     );
@@ -135,16 +136,16 @@ export function Inbox({ onReply }: { onReply: (reply: Reply) => void }) {
     setGone((keys) => [...keys, keyOf(m)]);
     if (next) setSelected(keyOf(next));
     setReading(false);
-    const done = action === 'archive' ? 'Archived' : 'Moved to Trash';
+    const done = action === 'archive' ? tr('Archiviato', 'Archived') : tr('Spostato nel cestino', 'Moved to Trash');
     const uid = result?.newUid;
     notify(
       done,
       result && uid != null
         ? {
-            label: 'Undo',
+            label: tr('Annulla', 'Undo'),
             run: () =>
               void organize({ mailboxId: m.mailboxId, folder: result.newFolder, uid }, 'move', m.folder).then(
-                () => (list.reload(), notify('Put back')),
+                () => (list.reload(), notify(tr('Rimesso al suo posto', 'Put back'))),
                 (err: unknown) => notify(messageOf(err)),
               ),
           }
@@ -156,35 +157,35 @@ export function Inbox({ onReply }: { onReply: (reply: Reply) => void }) {
 
   return (
     <div className={reading ? 'split reading' : 'split'}>
-      <section className="list-pane" aria-label="Messages">
+      <section className="list-pane" aria-label={tr('Messaggi', 'Messages')}>
         <header className="list-head">
           <div className="title">
-            <h1>Inbox</h1>
-            <button type="button" className="quiet icon-only" aria-label="Check for new mail" title="Check for new mail" onClick={list.reload}>
+            <h1>{tr('Posta in arrivo', 'Inbox')}</h1>
+            <button type="button" className="quiet icon-only" aria-label={tr('Controlla se c’è nuova posta', 'Check for new mail')} title={tr('Controlla se c’è nuova posta', 'Check for new mail')} onClick={list.reload}>
               <Icon name="refresh" />
             </button>
           </div>
           <label className="searchbox">
             <Icon name="search" />
-            <input type="search" placeholder="Filter by sender or subject" aria-label="Filter these messages by sender or subject" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <input type="search" placeholder={tr('Filtra per mittente o oggetto', 'Filter by sender or subject')} aria-label={tr('Filtra questi messaggi per mittente o oggetto', 'Filter these messages by sender or subject')} value={search} onChange={(e) => setSearch(e.target.value)} />
           </label>
           <Segmented
-            label="Which messages"
+            label={tr('Quali messaggi', 'Which messages')}
             value={filter}
             onChange={setFilter}
             options={[
-              ['all', 'All'],
-              ['unread', totalUnread ? `Unread ${totalUnread}` : 'Unread'],
+              ['all', tr('Tutti', 'All')],
+              ['unread', `${tr('Non letti', 'Unread')}${totalUnread ? ` ${totalUnread}` : ''}`],
             ]}
           />
           {accounts.length > 1 && (
-            <div className="chips" role="group" aria-label="Mailbox">
+            <div className="chips" role="group" aria-label={tr('Casella', 'Mailbox')}>
               <button type="button" aria-pressed={folder === 'all'} onClick={() => setFolder('all')}>
-                Every mailbox
+                {tr('Tutte le caselle', 'Every mailbox')}
               </button>
               {accounts.map((a) => (
                 <button type="button" key={a.box.id} aria-pressed={folder === a.box.id} title={a.box.address} onClick={() => setFolder(a.box.id)}>
-                  {a.error && <Icon name="alert" size={14} />}
+                  {a.error !== undefined && <Icon name="alert" size={14} />}
                   <span className="name">{shortName(a.box)}</span>
                   {a.unreadCount > 0 && <span className="count">{a.unreadCount}</span>}
                 </button>
@@ -194,7 +195,7 @@ export function Inbox({ onReply }: { onReply: (reply: Reply) => void }) {
         </header>
         <div className="list" onKeyDown={arrows}>
           <Alert>{list.error}</Alert>
-          {!list.data && !list.error && <Skeleton rows={7} label="Loading your mail" />}
+          {!list.data && !list.error && <Skeleton rows={7} label={tr('Caricamento della posta', 'Loading your mail')} />}
           {shown.map((a) => {
             const collapsed = folder === 'all' && closed.includes(a.box.id);
             return (
@@ -207,8 +208,8 @@ export function Inbox({ onReply }: { onReply: (reply: Reply) => void }) {
                 )}
                 {!collapsed && (
                   <>
-                    <Alert>{a.error}</Alert>
-                    {!a.error && a.items.length === 0 && <p className="muted pad">{needle ? 'Nothing matches.' : unread ? 'No unread mail.' : 'No mail here.'}</p>}
+                    <Alert>{a.error !== undefined && messageOf(a.error)}</Alert>
+                    {a.error === undefined && a.items.length === 0 && <p className="muted pad">{needle ? tr('Nessun risultato.', 'Nothing matches.') : unread ? tr('Nessun messaggio non letto.', 'No unread mail.') : tr('Nessun messaggio qui.', 'No mail here.')}</p>}
                     {a.items.map((m) => (
                       <button
                         type="button"
@@ -219,11 +220,11 @@ export function Inbox({ onReply }: { onReply: (reply: Reply) => void }) {
                         onClick={() => open(m)}
                       >
                         <span className="who">
-                          {!isSeen(m) && <span className="dot" role="img" aria-label="Unread" />}
-                          <span className="name">{displayName(m.from[0] ?? 'Unknown')}</span>
+                          {!isSeen(m) && <span className="dot" role="img" aria-label={tr('Non letto', 'Unread')} />}
+                          <span className="name">{displayName(m.from[0] ?? tr('Sconosciuto', 'Unknown'))}</span>
                         </span>
                         <span className="time">{when(m.date)}</span>
-                        <span className="subject">{m.subject || '(no subject)'}</span>
+                        <span className="subject">{m.subject || noSubject()}</span>
                         {m.preview && <span className="preview">{m.preview}</span>}
                       </button>
                     ))}
@@ -232,13 +233,13 @@ export function Inbox({ onReply }: { onReply: (reply: Reply) => void }) {
               </section>
             );
           })}
-          {needle && <p className="muted pad small">Searches the newest {PER_MAILBOX} of each mailbox.</p>}
+          {needle && <p className="muted pad small">{tr(`Cerca solo tra i ${PER_MAILBOX} messaggi più recenti di ogni casella.`, `Searches the newest ${PER_MAILBOX} of each mailbox.`)}</p>}
         </div>
       </section>
-      <section className="detail-pane" aria-label="Message">
+      <section className="detail-pane" aria-label={tr('Messaggio', 'Message')}>
         {noMailbox ? (
-          <Empty icon="mailboxes" title="Connect your first mailbox">
-            Gmail, iCloud and Aruba work today. <a href="#/mailboxes">Add a mailbox</a>
+          <Empty icon="mailboxes" title={tr('Collega la tua prima casella', 'Connect your first mailbox')}>
+            {tr('Oggi funzionano Gmail, iCloud e Aruba.', 'Gmail, iCloud and Aruba work today.')} <a href="#/mailboxes">{tr('Aggiungi una casella', 'Add a mailbox')}</a>
           </Empty>
         ) : current ? (
           <Reader
@@ -251,8 +252,8 @@ export function Inbox({ onReply }: { onReply: (reply: Reply) => void }) {
             onMove={(action) => moved(current, action)}
           />
         ) : list.data ? (
-          <Empty icon="open" title="No message to show">
-            {needle ? 'Clear the filter to see the rest.' : 'New mail shows up when you check again.'}
+          <Empty icon="open" title={tr('Nessun messaggio da mostrare', 'No message to show')}>
+            {needle ? tr('Svuota il filtro per vedere gli altri.', 'Clear the filter to see the rest.') : tr('La nuova posta compare quando controlli di nuovo.', 'New mail shows up when you check again.')}
           </Empty>
         ) : null}
       </section>
@@ -278,7 +279,7 @@ function Reader(props: {
   return (
     <>
       <div className="toolbar">
-        <button type="button" className="quiet icon-only back" aria-label="Back to the list" onClick={props.onBack}>
+        <button type="button" className="quiet icon-only back" aria-label={tr('Torna all’elenco', 'Back to the list')} onClick={props.onBack}>
           <Icon name="back" />
         </button>
         <button
@@ -294,31 +295,31 @@ function Reader(props: {
           }
         >
           <Icon name="reply" />
-          Reply
+          {tr('Rispondi', 'Reply')}
         </button>
         <span className="spacer" />
         {summary.messageId && (
           <button
             type="button"
             className="quiet tool"
-            title="Follow this conversation: new replies are added by themselves"
+            title={tr('Segui questa conversazione: le nuove risposte si aggiungono da sole', 'Follow this conversation: new replies are added by themselves')}
             disabled={action.busy || tracked}
             onClick={() =>
               void action.run(async () => {
                 await mail('POST', '/threads', { mailboxId: summary.mailboxId, messageId: summary.messageId });
                 setTracked(true);
-                notify('Conversation tracked');
+                notify(tr('Ora segui la conversazione', 'Conversation tracked'));
               })
             }
           >
             <Icon name={tracked ? 'check' : 'bookmark'} />
-            <span>{tracked ? 'Tracked' : 'Track'}</span>
+            <span>{tracked ? tr('Seguita', 'Tracked') : tr('Segui', 'Track')}</span>
           </button>
         )}
         <button
           type="button"
           className="quiet tool"
-          title={summary.seen ? 'Mark as unread' : 'Mark as read'}
+          title={summary.seen ? tr('Segna come non letto', 'Mark as unread') : tr('Segna come letto', 'Mark as read')}
           disabled={action.busy}
           onClick={() =>
             void action.run(async () => {
@@ -328,31 +329,31 @@ function Reader(props: {
           }
         >
           <Icon name={summary.seen ? 'unread' : 'open'} />
-          <span>{summary.seen ? 'Mark unread' : 'Mark read'}</span>
+          <span>{summary.seen ? tr('Segna non letto', 'Mark unread') : tr('Segna letto', 'Mark read')}</span>
         </button>
-        <button type="button" className="quiet tool" title="Archive" disabled={action.busy} onClick={() => void action.run(() => props.onMove('archive'))}>
+        <button type="button" className="quiet tool" title={tr('Archivia', 'Archive')} disabled={action.busy} onClick={() => void action.run(() => props.onMove('archive'))}>
           <Icon name="archive" />
-          <span>Archive</span>
+          <span>{tr('Archivia', 'Archive')}</span>
         </button>
-        <button type="button" className="quiet tool" title="Move to Trash" disabled={action.busy} onClick={() => void action.run(() => props.onMove('trash'))}>
+        <button type="button" className="quiet tool" title={tr('Sposta nel cestino', 'Move to Trash')} disabled={action.busy} onClick={() => void action.run(() => props.onMove('trash'))}>
           <Icon name="trash" />
-          <span>Trash</span>
+          <span>{tr('Cestina', 'Trash')}</span>
         </button>
       </div>
       <article className="reading-column">
         <Alert>{action.error ?? message.error}</Alert>
-        <h2 className="subject-line">{summary.subject || '(no subject)'}</h2>
+        <h2 className="subject-line">{summary.subject || noSubject()}</h2>
         <header className="sender">
           <Avatar who={from} />
           <div>
-            <strong>{displayName(from) || 'Unknown'}</strong>
+            <strong>{displayName(from) || tr('Sconosciuto', 'Unknown')}</strong>
             {/* The real address stays visible: a display name can claim to be anyone. */}
             <span className="muted">{emailOf(from)}</span>
-            <span className="muted small">to {props.box}</span>
+            <span className="muted small">{tr('a', 'to')} {props.box}</span>
           </div>
           <time className="muted small">{fullDate(summary.date)}</time>
         </header>
-        {!message.data && !message.error && <Skeleton rows={4} label="Loading the message" />}
+        {!message.data && !message.error && <Skeleton rows={4} label={tr('Caricamento del messaggio', 'Loading the message')} />}
         {message.data && <p className="letter">{message.data.text}</p>}
         {message.data && message.data.attachments.length > 0 && (
           <div className="files">
@@ -361,13 +362,13 @@ function Reader(props: {
                 type="button"
                 key={i}
                 className="file"
-                title="Download"
+                title={tr('Scarica', 'Download')}
                 disabled={action.busy}
                 onClick={() =>
                   void action.run(() =>
                     download(
                       `/mailboxes/${message.data!.mailboxId}/messages/${message.data!.uid}/attachments/${a.index}?folder=${encodeURIComponent(message.data!.folder)}`,
-                      a.filename ?? 'attachment',
+                      a.filename ?? tr('allegato', 'attachment'),
                     ),
                   )
                 }

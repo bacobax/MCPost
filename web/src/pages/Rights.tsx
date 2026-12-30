@@ -1,18 +1,20 @@
 /** What a token or a connected app may do: the same choices when creating one (Access) and when connecting one (Authorize). */
+import { tr } from '../lang.js';
 import type { SendTo } from '../types.js';
 import { Field, Notice } from '../ui.js';
-import { SEND_CHOICES } from './Sending.js';
+import { sendChoices } from './Sending.js';
 
-const SCOPES = [
-  ['mail:read', 'Read mail', 'List, open and search messages'],
-  ['drafts:write', 'Write drafts', 'Create and edit drafts, and ask you to send them'],
-  ['threads:read', 'Read tracked conversations', 'See what you follow and its replies'],
-  ['threads:write', 'Track conversations', 'Start and stop following them'],
-  ['contacts:read', 'Look up contacts', 'Find whose address is whose'],
-  ['contacts:write', 'Save contacts', 'Add, change and delete them'],
-  ['mailboxes:write', 'Manage mailboxes', 'Add and remove your accounts'],
-  ['mail:organize', 'Organise mail', 'Mark read, archive, move, trash. Nothing is deleted for good'],
-] as const;
+const scopeChoices = () =>
+  [
+    ['mail:read', tr('Leggere la posta', 'Read mail'), tr('Elencare, aprire e cercare i messaggi', 'List, open and search messages')],
+    ['drafts:write', tr('Scrivere bozze', 'Write drafts'), tr('Creare e modificare bozze, e chiederti di inviarle', 'Create and edit drafts, and ask you to send them')],
+    ['threads:read', tr('Leggere le conversazioni seguite', 'Read tracked conversations'), tr('Vedere cosa segui e le relative risposte', 'See what you follow and its replies')],
+    ['threads:write', tr('Seguire conversazioni', 'Track conversations'), tr('Iniziare e smettere di seguirle', 'Start and stop following them')],
+    ['contacts:read', tr('Cercare contatti', 'Look up contacts'), tr('Trovare di chi è un indirizzo', 'Find whose address is whose')],
+    ['contacts:write', tr('Salvare contatti', 'Save contacts'), tr('Aggiungerli, modificarli ed eliminarli', 'Add, change and delete them')],
+    ['mailboxes:write', tr('Gestire le caselle', 'Manage mailboxes'), tr('Aggiungere e rimuovere i tuoi account', 'Add and remove your accounts')],
+    ['mail:organize', tr('Organizzare la posta', 'Organise mail'), tr('Segnare come letti, archiviare, spostare, cestinare. Niente viene eliminato definitivamente', 'Mark read, archive, move, trash. Nothing is deleted for good')],
+  ] as const;
 
 export interface Rights {
   scopes: string[];
@@ -48,8 +50,8 @@ export function RightsFields({ rights, onChange }: { rights: Rights; onChange: (
   return (
     <>
       <fieldset>
-        <legend>What it may do</legend>
-        {SCOPES.map(([scope, title, hint]) => (
+        <legend>{tr('Cosa può fare', 'What it may do')}</legend>
+        {scopeChoices().map(([scope, title, hint]) => (
           <label className="check" key={scope}>
             <input type="checkbox" checked={scopes.includes(scope)} onChange={(e) => toggle(scope, e.target.checked)} />
             <span>
@@ -60,8 +62,8 @@ export function RightsFields({ rights, onChange }: { rights: Rights; onChange: (
         ))}
       </fieldset>
       <fieldset>
-        <legend>Sending mail</legend>
-        {SEND_CHOICES.map(([value, title, hint]) => (
+        <legend>{tr('Invio della posta', 'Sending mail')}</legend>
+        {sendChoices().map(([value, title, hint]) => (
           <label className="check" key={value}>
             <input
               type="radio"
@@ -76,14 +78,14 @@ export function RightsFields({ rights, onChange }: { rights: Rights; onChange: (
             </span>
           </label>
         ))}
-        {!scopes.includes('drafts:write') && <small className="muted">Sending needs “Write drafts”.</small>}
+        {!scopes.includes('drafts:write') && <small className="muted">{tr('Per inviare serve “Scrivere bozze”.', 'Sending needs “Write drafts”.')}</small>}
       </fieldset>
       {sendTo === 'anyone' && (
-        <Notice tone="warn" title="An email could trick an assistant">
-          <span>If a message it reads fools it, it could send your mail or files to a stranger. Only a daily limit would stop it.</span>
+        <Notice tone="warn" title={tr('Un’email potrebbe ingannare un assistente', 'An email could trick an assistant')}>
+          <span>{tr('Se un messaggio che legge lo inganna, potrebbe inviare la tua posta o i tuoi file a uno sconosciuto. Solo un limite giornaliero lo fermerebbe.', 'If a message it reads fools it, it could send your mail or files to a stranger. Only a daily limit would stop it.')}</span>
         </Notice>
       )}
-      <Field label="Expires (optional)">
+      <Field label={tr('Scadenza (facoltativa)', 'Expires (optional)')}>
         <input type="date" value={expiry} onChange={(e) => onChange({ ...rights, expiry: e.target.value })} />
       </Field>
     </>
