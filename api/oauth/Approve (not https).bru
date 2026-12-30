@@ -1,0 +1,38 @@
+meta {
+  name: Approve (not https)
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/me/oauth/approve
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {
+    "request": {
+      "client_id": "http://app.example.com/client.json",
+      "redirect_uri": "https://app.example.com/callback",
+      "response_type": "code"
+    },
+    "scopes": ["mail:read"],
+    "sendTo": "none"
+  }
+}
+
+tests {
+  test("400 invalid_client: the address of an app must be https", function () {
+    expect(res.getStatus()).to.equal(400);
+    expect(res.getBody().error).to.equal("invalid_client");
+  });
+}
+
+docs {
+  POST /me/oauth/approve — SPEC §1.8. Session only: no token can connect an app.
+}

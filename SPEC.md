@@ -63,7 +63,7 @@ Rules:
 - **An API token can't create, rotate or revoke API tokens.** Only a session can, so an LLM can't give itself more rights.
 - **Create:** `name` (1–64 characters), exactly one of `scopes` (a non-empty list from the table below) or `preset` (`llm` or `full`), and an optional `expiresAt` that must be in the future. The response is the only time the value is shown. `prefix` (the first characters of the token) is what the list shows to tell tokens apart.
 - **Sending:** `sendTo` says who the token may send mail to: `none` (default), `approved` or `anyone` (§5.5). It is chosen by the user at creation and can't be changed; anything but `none` needs `drafts:write`, else `400`. No preset sets it.
-- **Rotate:** replaces the value in one atomic write, so the old value stops working at once; name, scopes, `sendTo` and expiry stay and `lastUsedAt` resets. A revoked or expired token can't be rotated (`404`), so rotation never brings a revoked token back.
+- **Rotate:** replaces the value in one atomic write, so the old value stops working at once; name, scopes, `sendTo` and expiry stay and `lastUsedAt` resets. A revoked or expired token can't be rotated (`404`), so rotation never brings a revoked token back. Neither can the token of a connected app (`404`): the app renews it itself (§1.8).
 - **Revoke:** idempotent (`204` again for a revoked token). Revoked tokens stay in the list with their `revokedAt`.
 - Another user's token always answers `404` (§1.5).
 
@@ -71,7 +71,7 @@ Rules:
 1. `Authorization: Bearer …` is present, else `401`.
 2. The value is the admin token → `403` (§1.1), and a warning is logged without the value.
 3. The value starts with `mcp_`, else `401`. Session access tokens and refresh tokens never work here.
-4. A token with that hash exists and is neither revoked nor expired, else `401`.
+4. A token with that hash exists and is neither revoked nor expired, else `401`. The token of an app connected with OAuth works on `/mcp` only, else `401` (§1.8).
 5. Its user exists and is enabled, else `401`.
 6. The route's scope is among the token's scopes, else `403 insufficient_scope` (the response names the scope). A route that declares no scope is refused, so a forgotten scope can't leave a route open to every token. `/mcp` is the one exception: it checks scopes per tool (§8).
 7. On a route that sends mail, the token's `sendTo` is not `none`, else `403 send_not_allowed`.
@@ -119,7 +119,13 @@ The one exception is the admin, who can see for each user (`GET /admin/users/:id
 | `POST /me/password` | Session | Change password; revokes the user's other sessions |
 | `GET`, `POST /me/api-tokens` | Session | List or create API tokens (list: `{ "items": […] }`) |
 | `POST /me/api-tokens/:id/rotate` | Session | Replace a token's value |
-| `DELETE /me/api-tokens/:id` | Session | Revoke a token |
+| `DELETE /me/api-tokens/:id` | Session | Revoke a token, or disconnect an app |
+| `POST /me/oauth/request` | Session | Who is asking to be connected (§1.8) |
+| `POST /me/oauth/approve` | Session | Connect the app, with the chosen rights (§1.8) |
+| `GET /.well-known/oauth-protected-resource`, `…/mcp` | Public | Where to log in for `/mcp` (§1.8) |
+| `GET /.well-known/oauth-authorization-server` | Public | How to log in (§1.8) |
+| `GET /oauth/authorize` | Public | Opens the consent screen (§1.8) |
+| `POST /oauth/token` | One-time code or refresh token | Get or renew an app's token (§1.8) |
 | `POST /me/drafts/:id/send` | Session | Send a draft: the user's approval (§5) |
 | `GET`, `POST /me/recipients`, `DELETE /me/recipients/:id` | Session | The recipients that tokens may send to (§5.5) |
 | `GET /me/send-log` | Session | What the user's tokens sent (§5.5) |
@@ -142,6 +148,7 @@ A browser front end (`web/`, React, built with Vite) served by the same process 
 - **Organising** (§4.3): the open message can be marked read or unread, archived or moved to Trash, never deleted for good. Archive and Trash offer Undo when the server says where the message went.
 - **Contacts** (§5.4): lists, searches, adds, changes and deletes them, and approves one as a recipient (§5.5).
 - **API access:** creating a token includes who it may send to, with a warning for `anyone`. The approved recipients and what tokens sent are listed there (§5.5).
+- **Connecting an app** (`/app/#/authorize?…`, §1.8), also through signing in: who asks, where the browser goes next, and the same choices as for a new token. Connected apps are listed with the tokens, without Rotate.
 - **Keyboard:** `j` / `k` and the arrows move through the inbox, `/` goes to the filter box. None of these act while text is being typed.
 - **Narrow windows** show the navigation as icons; on phones it is a row of tabs, and Inbox, Tracked and Drafts show either the list or one item.
 - **Admin screen** lists users and invites with status filters and optional grouping, shows one user's mailboxes and tokens (§1.5), and can delete both for good (§1.2). Deleting a user asks for the username.
@@ -149,6 +156,35 @@ A browser front end (`web/`, React, built with Vite) served by the same process 
 - Dark theme only.
 - Email content is shown as text, never as HTML (§8.1). The pages are sent with a Content-Security-Policy that allows only this origin, so no inline script and no framing.
 - Routing uses the URL fragment (`/app/#/drafts`), because the API owns the plain paths.
+
+### 1.8 Connecting apps with OAuth
+Some MCP clients, ChatGPT among them, don't take a token: they send the user to log in. MCPost is its own OAuth 2.1 authorization server for that, following the MCP authorization spec. Tokens made by hand (§1.4) keep working as before.
+
+**A connected app is an API token** (§1.4) that was not copied by hand: same scopes, `sendTo` (§5.5), optional expiry, list, revocation, send log and limits. The differences: its value lasts an hour and the app renews it, it works on **`/mcp` only**, and `appHost` in the list says which app it is.
+
+**The way in:**
+1. `/mcp` without a valid token answers `401` with `WWW-Authenticate: Bearer resource_metadata="…"`. That document names the authorization server, and `/.well-known/oauth-authorization-server` its endpoints.
+2. The app opens `GET /oauth/authorize` in the user's browser. It checks and fetches nothing: it redirects to the web app's consent screen, where the user signs in if needed. Only a signed-in user can make the server load an app's description.
+3. The user sees the app and chooses its scopes, `sendTo` and expiry, with the LLM preset ticked at first and `sendTo: none`. **Only this choice counts:** the `scope` the app asks for is ignored, and the token response says what was given. `POST /me/oauth/approve` needs a session, so no token can connect an app or widen its own rights.
+4. The browser goes back to the app with a code (`mcc_…`), `state` and `iss` (RFC 9207). Deny goes back with `access_denied`.
+5. The app exchanges the code at `POST /oauth/token` for an access token (`mcp_…`, 1 hour) and a refresh token (`mcr_…`).
+
+**Who the app is.** Its `client_id` is an `https` address of a JSON document that names it and lists its redirect addresses (Client ID Metadata Document). There is no registration of clients, dynamic or by hand, and no client secret: apps are public clients with PKCE.
+- Anyone can publish such a document with any name in it, so the name is always shown with the host of the address, which can't be made up. Invisible and direction-changing characters are taken out.
+- The document must repeat its own address as `client_id` and allow `none` as authentication method (ChatGPT prefers a signed key and lists `none` too).
+- **Loading it can't reach inside the network:** `https` on the standard port, a host name rather than an IP address, every address it resolves to public, the connection made to the address that was checked, no redirects, 5 seconds, 32 KB. A failure gives no reason. It is loaded twice per connection, and not at `/oauth/token`.
+- `redirect_uri` must be listed exactly. Only for a program on the user's computer (`http` to `127.0.0.1`, `[::1]` or `localhost`) may the port differ (RFC 8252). Any program there could pretend to be that app, so the consent screen warns. Until the address is known to be the app's, nothing is sent there: other errors carry `redirectTo`, this one doesn't.
+
+**Codes and tokens:**
+- A code works once, for 60 seconds, for the app and redirect address it was made for, with the PKCE verifier (S256 only). A wrong verifier doesn't use it up.
+- Each renewal replaces both tokens; the old access token stops at once. The rights never change. A refresh token lasts `REFRESH_TOKEN_TTL_DAYS`, counted again at each renewal: an app left alone longer has to be connected again. Nothing outlives the expiry the user set.
+- **A code or refresh token used twice ends the connection**, because one of the two may be a thief. That includes two requests at the same moment. Other connections and the user's sessions are not touched.
+- To change the rights, disconnect the app and connect it again.
+- `resource`, when given, must be `<PUBLIC_URL>/mcp`. Only hashes of codes and tokens are stored.
+
+**Address.** `PUBLIC_URL` is the issuer; it never comes from the request. Without it, Vercel's production address is used, or `http://localhost:<PORT>` outside production; otherwise OAuth is off: its routes don't exist and `/mcp` answers a plain `Bearer`. The web app must be built, since it holds the consent screen.
+
+Errors of `/oauth/token` have the usual shape (§9.1) plus `error_description`, with the codes of RFC 6749.
 
 ---
 
@@ -414,7 +450,7 @@ Later: a pluggable `Notifier` interface, a channel per user (webhook, email, ntf
 
 - `POST /mcp` uses the **Streamable HTTP** transport from `@modelcontextprotocol/sdk`, **stateless**: no `Mcp-Session-Id`, so the token is checked on every request. `GET` and `DELETE` are `405`.
 - One JSON-RPC message per request: batches are `400`. A request with an `Origin` header, which only web pages send, is `403`.
-- Auth: `Authorization: Bearer mcp_…`, a user API token. The admin token gets `403`.
+- Auth: `Authorization: Bearer mcp_…`, a user API token or the token of a connected app (§1.8). The admin token gets `403`. A `401` says where an app can log in.
 - Tools, each checked against the token's scopes:
 
 | Tool | Scope |
@@ -459,7 +495,7 @@ Anyone in the world can write the emails an LLM reads, so they may contain promp
 ## 9. Security checklist
 
 - Passwords: **argon2id**. API and refresh tokens: stored as SHA-256 hashes. App passwords: AES-256-GCM (`CREDENTIALS_KEY`).
-- Rate limiting (`@fastify/rate-limit`) on `/auth/*` (10/min per IP by default), `/admin/*` (30/min) and `POST /me/password`, `POST /mailboxes`, `POST /threads` (same limit as `/auth/*`, counted after the guard, so only authenticated callers use it up; `/mailboxes` counts per user). Search, batch read and conversation (§4) have their own per-user limit (`RATE_LIMIT_MAIL_MAX`, 60/min). Sending with a token has its own too, and a daily one (§5.5). The limit is checked **before** the admin token, so wrong guesses count too. Behind a proxy, `TRUST_PROXY=true` makes it use the real client IP: **exactly one proxy hop is trusted**, so the client IP is the address that proxy added last to `X-Forwarded-For`, and anything the client wrote there itself is ignored. With two proxies in a row (a CDN in front of the host's router) all clients behind one CDN server would share a limit. Leave it `false` unless clients can reach the server only through that proxy: anyone who connects directly is taken for the proxy and can fake their address. The store is in memory, which is fine for one server process.
+- Rate limiting (`@fastify/rate-limit`) on `/auth/*` (10/min per IP by default), `/admin/*` (30/min) and `POST /me/password`, `POST /mailboxes`, `POST /threads` (same limit as `/auth/*`, counted after the guard, so only authenticated callers use it up; `/mailboxes` counts per user). Search, batch read and conversation (§4) have their own per-user limit (`RATE_LIMIT_MAIL_MAX`, 60/min). Sending with a token has its own too, and a daily one (§5.5). `/oauth/*` allows as many as mail (60/min per IP), and `/me/oauth/*` as many as `/auth/*`, per user. The limit is checked **before** the admin token, so wrong guesses count too. Behind a proxy, `TRUST_PROXY=true` makes it use the real client IP: **exactly one proxy hop is trusted**, so the client IP is the address that proxy added last to `X-Forwarded-For`, and anything the client wrote there itself is ignored. With two proxies in a row (a CDN in front of the host's router) all clients behind one CDN server would share a limit. Leave it `false` unless clients can reach the server only through that proxy: anyone who connects directly is taken for the proxy and can fake their address. The store is in memory, which is fine for one server process.
 - Logs hide `Authorization` headers, passwords, app passwords and tokens. The MongoDB URI is never logged or returned (Atlas URIs contain credentials); errors name only its host and database.
 - Every request body is checked against a **zod** schema.
 - HTTPS is required in production, through the host or a reverse proxy.
@@ -495,7 +531,9 @@ The server refuses to start if the database can't be reached within `MONGODB_TIM
 | `users` | `_id, username (unique), passwordHash, disabled, createdAt` |
 | `invites` | `_id, codeHash (unique), createdAt, expiresAt, usedAt, usedBy, revokedAt`. No TTL: expired and used invites are kept as history; status (`revoked` > `used` > `expired` > `open`) is worked out when reading. |
 | `sessions` | One document per refresh token: `_id, userId, familyId, refreshHash (unique), createdAt, expiresAt (TTL), rotatedAt, revokedAt`. Expired ones are deleted by MongoDB. |
-| `apiTokens` | `_id, userId, name, tokenHash (unique), prefix, scopes[], sendTo, createdAt, expiresAt, lastUsedAt, revokedAt`. Revoked tokens are kept (they show in the list with `revokedAt`). |
+| `apiTokens` | `_id, userId, name, tokenHash (unique), prefix, scopes[], sendTo, createdAt, expiresAt, lastUsedAt, revokedAt, oauth? { clientId, host, accessExpiresAt }`. Revoked tokens are kept (they show in the list with `revokedAt`). `oauth` marks a connected app (§1.8). |
+| `oauthCodes` | `_id, codeHash (unique), userId, grantId, clientId, clientHost, name, redirectUri, codeChallenge, scopes[], sendTo, grantExpiresAt, expiresAt (TTL), usedAt, replayed` (§1.8) |
+| `oauthRefreshTokens` | `_id, tokenHash (unique), userId, grantId, clientId, createdAt, expiresAt (TTL), usedAt` (§1.8). Used ones stay until they expire, to notice a second use. |
 | `mailboxes` | `_id, userId, provider, address, credEnc, label, createdAt` |
 | `drafts` | `_id, userId, mailboxId, to, cc, bcc, subject, text, messageId, inReplyTo, references, providerCopy?, status (draft/sending/sent), rev, sendRequestedAt, sendUncertainAt?, attachments[], createdAt, updatedAt` |
 | `draftFiles` | `_id, userId, mailboxId, draftId, data` (the bytes of one attachment) |
@@ -546,6 +584,7 @@ Because the watcher holds IMAP IDLE connections open, the server **must run all 
 
 ## 14. Out of scope for v1
 - Outside notifications for thread activity (§7)
-- OAuth2 login with Google
+- OAuth2 login with Google (§1.8 is the other way round: apps logging in to MCPost)
+- Dynamic registration of OAuth clients (deprecated in MCP)
 - Reading Office attachments over MCP, scanned PDFs (no OCR), filled-in PDF form fields, and attachments over 10 MB
 - In the web app: searching, deleting or archiving mail, and paging

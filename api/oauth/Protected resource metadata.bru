@@ -1,0 +1,23 @@
+meta {
+  name: Protected resource metadata
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/.well-known/oauth-protected-resource
+  body: none
+  auth: none
+}
+
+tests {
+  test("names /mcp and its authorization server", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().resource).to.match(/\/mcp$/);
+    expect(res.getBody().authorization_servers).to.have.length(1);
+  });
+}
+
+docs {
+  GET /.well-known/oauth-protected-resource — SPEC §1.8
+}

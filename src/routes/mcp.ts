@@ -10,7 +10,7 @@ import { buildMcpServer } from '../mcp/server.js';
  * MCP endpoint — /mcp — SPEC §8. Streamable HTTP (@modelcontextprotocol/sdk), stateless: every POST
  * gets its own server, so the token is checked each time and there is no session to take over.
  *
- * Auth: user API token (`Bearer mcp_…`) only. The admin token → 403. Session tokens → 401.
+ * Auth: user API token (`Bearer mcp_…`) only, made by the user or through OAuth (§1.8). A 401 says where to log in. The admin token → 403. Session tokens → 401.
  * The tools and the scope each needs are in src/mcp/server.ts.
  */
 
@@ -35,7 +35,7 @@ function methodNotAllowed(_request: FastifyRequest, reply: FastifyReply): never 
 
 export const mcpRoutes: FastifyPluginAsync = async (app) => {
   app.addHook('onRequest', requireApiToken);
-  const config = { perToolScopes: true };
+  const config = { perToolScopes: true, acceptsOAuth: true };
 
   /** POST /mcp — one JSON-RPC message (initialize, tools/list, tools/call, …). Batches are refused. */
   app.post('/mcp', { config }, async (request, reply) => {

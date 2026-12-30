@@ -60,6 +60,7 @@ const userDetailView = userView.extend({
       lastUsedAt: z.string().nullable(),
       expiresAt: z.string().nullable(),
       revokedAt: z.string().nullable(),
+      appHost: z.string().nullable(),
     }),
   ),
   counts: z.object({ drafts: z.number(), threads: z.number() }),
@@ -137,7 +138,7 @@ export const adminRoutes: FastifyPluginAsyncZod = async (app) => {
    * GET /admin/users/:id — one user, with their mailboxes and API tokens.  §1.2, §1.5
    * 200: { id, username, disabled, createdAt,
    *        mailboxes: [{ id, provider, address, label, createdAt, watching }],
-   *        apiTokens: [{ id, name, scopes, sendTo, prefix, createdAt, lastUsedAt, expiresAt, revokedAt }],
+   *        apiTokens: [{ id, name, scopes, sendTo, prefix, createdAt, lastUsedAt, expiresAt, revokedAt, appHost }],
    *        counts: { drafts, threads } }
    * Never passwords, app passwords, token values, hashes or any mail. Unknown → 404.
    */

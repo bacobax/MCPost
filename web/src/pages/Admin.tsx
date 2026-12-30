@@ -29,6 +29,7 @@ interface UserDetail extends User {
     scopes: string[];
     sendTo: SendTo;
     prefix: string;
+    appHost: string | null;
     createdAt: string;
     lastUsedAt: string | null;
     expiresAt: string | null;
@@ -395,7 +396,7 @@ function Person(props: { adminKey: string; id: string; onChange: () => void }) {
               <SendTag sendTo={t.sendTo} />
             </strong>
             <span className="meta muted small">
-              <code>{t.prefix}…</code>
+              {t.appHost ? <span>Connected app: {t.appHost}</span> : <code>{t.prefix}…</code>}
               <span>Created {date(t.createdAt)}</span>
               <span>{t.lastUsedAt ? `Used ${date(t.lastUsedAt)}` : 'Never used'}</span>
               {t.expiresAt && <span>Expires {date(t.expiresAt)}</span>}

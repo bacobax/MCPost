@@ -1,0 +1,21 @@
+meta {
+  name: Protected resource metadata (mcp)
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/.well-known/oauth-protected-resource/mcp
+  body: none
+  auth: none
+}
+
+tests {
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+}
+
+docs {
+  GET /.well-known/oauth-protected-resource/mcp — SPEC §1.8. The address given in the 401 of /mcp.
+}

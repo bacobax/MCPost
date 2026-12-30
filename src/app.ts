@@ -12,9 +12,12 @@ import { authRoutes } from './routes/auth.js';
 import { meRoutes } from './routes/me.js';
 import { mailRoutes } from './routes/mail/index.js';
 import { mcpRoutes } from './routes/mcp.js';
+import { oauthRoutes } from './routes/oauth.js';
 import { uploadRoutes } from './routes/uploads.js';
 import { createContactService } from './services/contacts.js';
 import { createUploadService } from './services/uploads.js';
+import { createOAuthService } from './services/oauth.js';
+import { fetchClientDocument, type ClientDocumentFetcher } from './services/oauth-client.js';
 import { createAuthService } from './services/auth.js';
 import { createMailboxService } from './services/mailboxes.js';
 import { verifyMailLogin, type MailVerifier } from './services/mail-verify.js';
@@ -44,6 +47,8 @@ export interface BuildAppOptions {
   threadSource?: ThreadSource;
   /** The long-lived IMAP connections of the watcher (SPEC §6.4). Tests pass a fake. */
   watchSource?: WatchSource;
+  /** Loads the document that identifies an app (SPEC §1.8). Tests pass a fake, so nothing is contacted. */
+  clientDocumentFetcher?: ClientDocumentFetcher;
   /** Folder of the built web app (SPEC §1.7). Default: web/dist. Tests point it away, so a local build changes nothing. */
   webRoot?: string;
 }
@@ -59,6 +64,7 @@ export interface BuildAppOptions {
  *   /me/*              session token only
  *   mail routes        API token + per-route scope
  *   /mcp               API token only
+ *   /oauth/*           public: a one-time code or refresh token (rate-limited; only with a public address)
  *   /uploads           upload-link secret only     (rate-limited)
  */
 export async function buildApp(config: AppConfig, opts: BuildAppOptions = {}): Promise<FastifyInstance> {
@@ -96,6 +102,12 @@ export async function buildApp(config: AppConfig, opts: BuildAppOptions = {}): P
   await app.register(mongoPlugin, { uri: config.mongodbUri, timeoutMs: config.mongodbTimeoutMs });
   await ensureIndexes(app.mongo.db);
   app.decorate('authService', createAuthService(app.mongo.db, config, app.log));
+  app.decorate(
+    'oauthService',
+    config.publicUrl
+      ? createOAuthService(app.mongo.db, config, config.publicUrl, opts.clientDocumentFetcher ?? fetchClientDocument, app.log)
+      : null,
+  );
   app.decorate('mailboxService', createMailboxService(app.mongo.db, config, opts.mailVerifier ?? verifyMailLogin, app.log));
   app.decorate('messageService', createMessageService(app.mailboxService, opts.mailReader ?? imapMailReader, opts.mailOrganizer ?? imapMailOrganizer));
   app.decorate(
@@ -135,6 +147,11 @@ export async function buildApp(config: AppConfig, opts: BuildAppOptions = {}): P
   await app.register(meRoutes, { prefix: '/me' });
   await app.register(mailRoutes);
   await app.register(mcpRoutes);
+  if (app.oauthService && config.publicUrl) {
+    await app.register(oauthRoutes, { service: app.oauthService, publicUrl: config.publicUrl });
+  } else {
+    app.log.info('PUBLIC_URL is not set: apps cannot connect with OAuth');
+  }
   await app.register(uploadRoutes);
 
   return app;

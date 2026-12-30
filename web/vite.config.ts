@@ -9,7 +9,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: Object.fromEntries(
-      ['/auth', '/me', '/admin', '/mailboxes', '/messages', '/drafts', '/contacts', '/threads'].map((path) => [path, api]),
+      ['/auth', '/me', '/admin', '/mailboxes', '/messages', '/drafts', '/contacts', '/threads', '/oauth'].map((path) => [path, api]),
     ),
   },
 });

@@ -18,6 +18,20 @@ const envSchema = z.object({
    */
   TRUST_PROXY: z.stringbool().default(false),
 
+  /**
+   * Where people and apps reach this server, e.g. https://mail.example.com: no path. Connecting apps with
+   * OAuth (SPEC §1.8) needs it. Without it: Vercel's production address, http://localhost in development,
+   * and otherwise OAuth is off.
+   */
+  PUBLIC_URL: z
+    .string()
+    .trim()
+    .refine((v) => v === '' || publicOrigin(v) !== null, 'PUBLIC_URL must be an https address without a path (http only for localhost)')
+    .optional(),
+  /** Set by Vercel. */
+  VERCEL_ENV: z.string().optional(),
+  VERCEL_PROJECT_PRODUCTION_URL: z.string().optional(),
+
   /** The god token (SPEC §1.1). Only ever accepted on /admin/*. */
   ADMIN_TOKEN: z.string().min(32, 'ADMIN_TOKEN must be at least 32 characters'),
   /** false = /admin/* is not registered at all. */
@@ -69,12 +83,23 @@ const envSchema = z.object({
     ),
 });
 
+/** The origin of an address that has nothing else in it; null if it isn't one, or is plain http off this machine. */
+function publicOrigin(value: string): string | null {
+  if (!URL.canParse(value)) return null;
+  const url = new URL(value);
+  if (url.href !== `${url.origin}/` || url.username) return null;
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  return url.protocol === 'https:' || (local && url.protocol === 'http:') ? url.origin : null;
+}
+
 export interface AppConfig {
   env: 'development' | 'test' | 'production';
   host: string;
   port: number;
   logLevel: string;
   trustProxy: boolean;
+  /** Origin of this server, without a slash at the end. null = apps can't connect with OAuth (SPEC §1.8). */
+  publicUrl: string | null;
   adminToken: string;
   adminRoutesEnabled: boolean;
   mongodbUri: string;
@@ -110,12 +135,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error(`Invalid environment configuration:\n${z.prettifyError(parsed.error)}`);
   }
   const e = parsed.data;
+  const publicUrl =
+    e.PUBLIC_URL ||
+    // Previews have another address, so only the production deployment may use this one.
+    (e.VERCEL_ENV === 'production' && e.VERCEL_PROJECT_PRODUCTION_URL ? `https://${e.VERCEL_PROJECT_PRODUCTION_URL}` : '') ||
+    (e.NODE_ENV === 'production' ? '' : `http://localhost:${e.PORT}`);
   return {
     env: e.NODE_ENV,
     host: e.HOST,
     port: e.PORT,
     logLevel: e.LOG_LEVEL,
     trustProxy: e.TRUST_PROXY,
+    publicUrl: publicOrigin(publicUrl),
     adminToken: e.ADMIN_TOKEN,
     adminRoutesEnabled: e.ADMIN_ROUTES_ENABLED,
     mongodbUri: e.MONGODB_URI,

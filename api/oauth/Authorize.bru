@@ -1,0 +1,26 @@
+meta {
+  name: Authorize
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/oauth/authorize?client_id=https%3A%2F%2Fapp.example.com%2Fclient.json&response_type=code
+  body: none
+  auth: none
+}
+
+settings {
+  followRedirects: false
+}
+
+tests {
+  test("opens the consent screen", function () {
+    expect(res.getStatus()).to.equal(302);
+    expect(res.getHeader("location")).to.match(/^\/app\/#\/authorize\?client_id=/);
+  });
+}
+
+docs {
+  GET /oauth/authorize — SPEC §1.8. Checks nothing by itself: the signed-in user decides in the web app.
+}

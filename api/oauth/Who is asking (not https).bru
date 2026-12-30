@@ -1,0 +1,36 @@
+meta {
+  name: Who is asking (not https)
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/me/oauth/request
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {
+    "client_id": "http://app.example.com/client.json",
+    "redirect_uri": "https://app.example.com/callback",
+    "response_type": "code"
+  }
+}
+
+tests {
+  test("400 invalid_client: the address of an app must be https", function () {
+    expect(res.getStatus()).to.equal(400);
+    expect(res.getBody().error).to.equal("invalid_client");
+  });
+}
+
+docs {
+  POST /me/oauth/request — SPEC §1.8. Session only.
+
+  With a real app's client_id the server loads its description from the web, so the shared request stops before that.
+}

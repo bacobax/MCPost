@@ -19,11 +19,13 @@ export interface ApiTokenView {
   lastUsedAt: string | null;
   expiresAt: string | null;
   revokedAt: string | null;
+  /** For an app connected with OAuth (SPEC §1.8), the host that identifies it; null for a token the user made. */
+  appHost: string | null;
 }
 
 type ViewDoc = Pick<
   ApiTokenDoc,
-  '_id' | 'name' | 'scopes' | 'sendTo' | 'prefix' | 'createdAt' | 'lastUsedAt' | 'expiresAt' | 'revokedAt'
+  '_id' | 'name' | 'scopes' | 'sendTo' | 'prefix' | 'createdAt' | 'lastUsedAt' | 'expiresAt' | 'revokedAt' | 'oauth'
 >;
 
 /** Excludes `tokenHash`, so it is never read for a response. */
@@ -36,6 +38,7 @@ const VIEW_PROJECTION = {
   lastUsedAt: 1,
   expiresAt: 1,
   revokedAt: 1,
+  'oauth.host': 1,
 } as const;
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
@@ -51,6 +54,7 @@ function toView(doc: ViewDoc): ApiTokenView {
     lastUsedAt: iso(doc.lastUsedAt),
     expiresAt: iso(doc.expiresAt),
     revokedAt: iso(doc.revokedAt),
+    appHost: doc.oauth?.host ?? null,
   };
 }
 
@@ -92,7 +96,8 @@ export async function listApiTokens(db: Db, userId: ObjectId): Promise<ApiTokenV
 /**
  * Replaces a token's value, in one atomic write: the old value stops working at once.
  * Only a token that is neither revoked nor expired can be rotated, so rotation never brings
- * a revoked token back. Returns null if there is no such token for this user.
+ * a revoked token back. A connected app renews its own token (SPEC §1.8), so it is not found here.
+ * Returns null if there is no such token for this user.
  */
 export async function rotateApiToken(
   db: Db,
@@ -104,7 +109,7 @@ export async function rotateApiToken(
   // Upload links made with the old value end with it (SPEC §5.3). First, so a failure here changes nothing.
   await collections(db).uploadGrants.deleteMany({ userId, tokenId: id });
   const doc = await collections(db).apiTokens.findOneAndUpdate(
-    { _id: id, userId, revokedAt: null, $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] },
+    { _id: id, userId, oauth: { $exists: false }, revokedAt: null, $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] },
     {
       $set: {
         tokenHash: sha256Hex(token),
@@ -134,10 +139,13 @@ export interface UsableApiToken {
   userId: ObjectId;
   scopes: Scope[];
   sendTo: SendTo;
+  /** From an OAuth connection: good for /mcp only (SPEC §1.8). */
+  viaOAuth: boolean;
 }
 
 /**
- * Looks a presented `mcp_…` value up by its hash. Revoked and expired tokens are not found.
+ * Looks a presented `mcp_…` value up by its hash. Revoked and expired tokens are not found,
+ * nor is the access token of a connected app past its hour.
  * (The lookup key is a hash, so its timing reveals nothing about the stored values.)
  */
 export async function findUsableApiToken(db: Db, value: string): Promise<UsableApiToken | null> {
@@ -147,9 +155,10 @@ export async function findUsableApiToken(db: Db, value: string): Promise<UsableA
       revokedAt: null,
       $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
     },
-    { projection: { userId: 1, scopes: 1, sendTo: 1 } },
+    { projection: { userId: 1, scopes: 1, sendTo: 1, 'oauth.accessExpiresAt': 1 } },
   );
-  return doc ? { id: doc._id, userId: doc.userId, scopes: knownScopes(doc.scopes), sendTo: knownSendTo(doc.sendTo) } : null;
+  if (!doc || (doc.oauth && doc.oauth.accessExpiresAt <= new Date())) return null;
+  return { id: doc._id, userId: doc.userId, scopes: knownScopes(doc.scopes), sendTo: knownSendTo(doc.sendTo), viaOAuth: doc.oauth !== undefined };
 }
 
 /** Whether this user's token is still neither revoked nor expired. */

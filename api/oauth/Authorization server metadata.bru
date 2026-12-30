@@ -1,0 +1,25 @@
+meta {
+  name: Authorization server metadata
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/.well-known/oauth-authorization-server
+  body: none
+  auth: none
+}
+
+tests {
+  test("PKCE, public clients, client metadata documents", function () {
+    expect(res.getStatus()).to.equal(200);
+    const body = res.getBody();
+    expect(body.code_challenge_methods_supported).to.eql(["S256"]);
+    expect(body.token_endpoint_auth_methods_supported).to.eql(["none"]);
+    expect(body.client_id_metadata_document_supported).to.equal(true);
+  });
+}
+
+docs {
+  GET /.well-known/oauth-authorization-server — SPEC §1.8
+}
