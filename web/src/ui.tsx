@@ -1,22 +1,27 @@
 /** Small shared pieces. Email content only ever goes through JSX text, never HTML (SPEC §8.1). */
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { ApiError } from './api.js';
+import { italianError } from './error-messages.js';
 import { Icon, type IconName } from './icons.js';
+import { lang, locale, setLang, tr, useLang, type Lang } from './lang.js';
 
-export const message = (err: unknown) => (err instanceof Error ? err.message : 'Something went wrong');
+/** An error in the language of the app. Call it while rendering, so it follows a change of language. */
+export const message = (err: unknown) =>
+  err instanceof ApiError && lang() === 'it' ? italianError(err.code, err.message) : err instanceof Error ? err.message : tr('Qualcosa è andato storto', 'Something went wrong');
 
 /**
  * Loads on mount and whenever `key` changes. `reload` fetches again, keeping what is shown.
  * `delay` holds the request back, so moving quickly through a list doesn't ask for every row passed.
  */
 export function useLoad<T>(load: () => Promise<T>, key: string, delay = 0) {
-  const [state, setState] = useState<{ key: string; data?: T; error?: string }>({ key });
+  const [state, setState] = useState<{ key: string; data?: T; error?: unknown }>({ key });
   const [version, setVersion] = useState(0);
   useEffect(() => {
     let current = true;
     const start = () =>
       load().then(
         (data) => current && setState({ key, data }),
-        (err: unknown) => current && setState({ key, error: message(err) }),
+        (err: unknown) => current && setState({ key, error: err }),
       );
     const timer = delay ? window.setTimeout(start, delay) : void start();
     return () => {
@@ -26,29 +31,29 @@ export function useLoad<T>(load: () => Promise<T>, key: string, delay = 0) {
   }, [key, version]);
   const reload = useCallback(() => setVersion((v) => v + 1), []);
   const fresh = state.key === key;
-  return { data: fresh ? state.data : undefined, error: fresh ? state.error : undefined, reload };
+  return { data: fresh ? state.data : undefined, error: fresh && state.error !== undefined ? message(state.error) : undefined, reload };
 }
 
 /** Runs one action at a time and keeps its error. */
 export function useAction() {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<unknown>();
   const run = async (action: () => Promise<unknown>) => {
     setBusy(true);
     setError(undefined);
     try {
       await action();
     } catch (err) {
-      setError(message(err));
+      setError(err);
     } finally {
       setBusy(false);
     }
   };
-  return { busy, error, run, clear: () => setError(undefined) };
+  return { busy, error: error === undefined ? undefined : message(error), run, clear: () => setError(undefined) };
 }
 
 /** A screen that is not a list with a message beside it: a title, a sentence, and its sections. */
-export function Page(props: { title: string; subtitle: string; actions?: ReactNode; children: ReactNode }) {
+export function Page(props: { title: string; subtitle: string; children: ReactNode }) {
   return (
     <div className="page">
       <div className="page-inner">
@@ -57,7 +62,10 @@ export function Page(props: { title: string; subtitle: string; actions?: ReactNo
             <h1>{props.title}</h1>
             <p className="muted">{props.subtitle}</p>
           </div>
-          {props.actions && <div className="row">{props.actions}</div>}
+          {/* Phones have no sidebar to hold it. */}
+          <div className="phone-only">
+            <LanguageSwitch />
+          </div>
         </header>
         {props.children}
       </div>
@@ -128,13 +136,32 @@ export function Segmented<T extends string>(props: { label: string; value: T; op
   );
 }
 
-export function CopyButton({ value, label = 'Copy', className }: { value: string; label?: string; className?: string }) {
+const LANGUAGES: readonly (readonly [Lang, short: string, name: string])[] = [
+  ['it', 'IT', 'Italiano'],
+  ['en', 'EN', 'English'],
+];
+
+/** Italian or English: in the sidebar, on the screens without one, and on phones at the top of the settings pages. */
+export function LanguageSwitch() {
+  const current = useLang();
+  return (
+    <div className="segmented language" role="group" aria-label={tr('Lingua', 'Language')}>
+      {LANGUAGES.map(([value, short, name]) => (
+        <button type="button" key={value} lang={value} title={name} aria-label={name} aria-pressed={current === value} onClick={() => setLang(value)}>
+          {short}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function CopyButton({ value, label = tr('Copia', 'Copy'), className }: { value: string; label?: string; className?: string }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => setCopied(false), [value]);
   return (
     <button type="button" className={className} title={label} onClick={() => void navigator.clipboard.writeText(value).then(() => setCopied(true))}>
       <Icon name={copied ? 'check' : 'copy'} />
-      <span>{copied ? 'Copied' : label}</span>
+      <span>{copied ? tr('Copiato', 'Copied') : label}</span>
     </button>
   );
 }
@@ -161,7 +188,7 @@ export function Confirm(props: { label: string; confirm: string; onConfirm: () =
         {props.confirm}
       </button>
       <button type="button" onClick={() => setAsking(false)}>
-        Cancel
+        {tr('Annulla', 'Cancel')}
       </button>
     </span>
   ) : (
@@ -176,14 +203,16 @@ export function when(iso: string | null): string {
   if (!iso) return '';
   const date = new Date(iso);
   const now = new Date();
-  if (now.toDateString() === date.toDateString()) return date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-  return date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
+  if (now.toDateString() === date.toDateString()) return date.toLocaleTimeString(locale(), { hour: 'numeric', minute: '2-digit' });
+  return date.toLocaleDateString(locale(), { day: 'numeric', month: 'short', ...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
 }
 
-/** Day and time in full, for the message being read. */
-export const fullDate = (iso: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '');
+export const noSubject = () => tr('(nessun oggetto)', '(no subject)');
 
-export const size = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
+/** Day and time in full, for the message being read. */
+export const fullDate = (iso: string | null) => (iso ? new Date(iso).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' }) : '');
+
+export const size = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`);
 
 /** "Marco Bianchi <marco@x.example>" → "Marco Bianchi". */
 export const displayName = (from: string) => from.replace(/\s*<[^>]*>$/, '').replace(/^"|"$/g, '') || from;
@@ -253,7 +282,7 @@ export const setUnsaved = (value: boolean) => {
 };
 /** True when it is fine to leave: nothing unsaved, or the person says to drop it. */
 export function mayLeave(): boolean {
-  if (unsaved && !window.confirm('Discard your unsaved changes?')) return false;
+  if (unsaved && !window.confirm(tr('Vuoi scartare le modifiche non salvate?', 'Discard your unsaved changes?'))) return false;
   unsaved = false;
   return true;
 }

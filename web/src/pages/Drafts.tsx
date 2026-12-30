@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError, download, mail, session } from '../api.js';
 import { Icon } from '../icons.js';
+import { tr } from '../lang.js';
 import type { Draft, Mailbox, Reply } from '../types.js';
-import { Alert, Confirm, CopyButton, Empty, Notice, Skeleton, mayLeave, notify, setUnsaved, size, useAction, useLoad, when } from '../ui.js';
+import { Alert, Confirm, CopyButton, Empty, Notice, Skeleton, mayLeave, noSubject, notify, setUnsaved, size, useAction, useLoad, when } from '../ui.js';
 
 const MAX_RECIPIENTS = 50;
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
@@ -10,7 +11,7 @@ const base64 = (file: File) =>
   new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
-    reader.onerror = () => reject(new Error('The file could not be read.'));
+    reader.onerror = () => reject(new Error(tr('Non è stato possibile leggere il file.', 'The file could not be read.')));
     reader.readAsDataURL(file);
   });
 const split = (value: string) =>
@@ -52,7 +53,7 @@ const blank = (reply?: Reply | null): Form => ({
 const isWaiting = (d: Draft) => !!d.sendRequestedAt && d.status !== 'sent';
 /** Where a draft sits in the list: waiting for the person, still being written, gone. */
 const rank = (d: Draft) => (isWaiting(d) ? 0 : d.status === 'sent' ? 2 : 1);
-const GROUPS = ['Waiting for you', 'Drafts', 'Sent'] as const;
+const groups = () => [tr('In attesa di te', 'Waiting for you'), tr('Bozze', 'Drafts'), tr('Inviate', 'Sent')];
 
 export function Drafts({
   reply,
@@ -135,42 +136,42 @@ export function Drafts({
 
   return (
     <div className={reading ? 'split reading' : 'split'}>
-      <section className="list-pane" aria-label="Drafts">
+      <section className="list-pane" aria-label={tr('Bozze', 'Drafts')}>
         <header className="list-head">
           <div className="title">
-            <h1>Drafts</h1>
+            <h1>{tr('Bozze', 'Drafts')}</h1>
             <button type="button" className="quiet phone-compose" onClick={start}>
               <Icon name="plus" />
-              New draft
+              {tr('Nuova bozza', 'New draft')}
             </button>
           </div>
-          <p className="muted small">When an assistant asks to send one, it waits here for you.</p>
+          <p className="muted small">{tr('Quando un assistente chiede di inviarne una, ti aspetta qui.', 'When an assistant asks to send one, it waits here for you.')}</p>
         </header>
         <div className="list">
           <Alert>{list.error}</Alert>
-          {!list.data && !list.error && <Skeleton label="Loading your drafts" />}
+          {!list.data && !list.error && <Skeleton label={tr('Caricamento delle bozze', 'Loading your drafts')} />}
           {isNew && (
             <button type="button" className="row-item" aria-current onClick={() => setReading(true)}>
               <span className="who">
-                <span className="name">New draft</span>
+                <span className="name">{tr('Nuova bozza', 'New draft')}</span>
               </span>
-              <span className="preview">Not saved yet</span>
+              <span className="preview">{tr('Non ancora salvata', 'Not saved yet')}</span>
             </button>
           )}
-          {GROUPS.map((title, group) => {
+          {groups().map((title, group) => {
             const items = drafts.filter((d) => rank(d) === group);
             return items.length === 0 ? null : (
-              <section key={title}>
+              <section key={group}>
                 <h2 className={group === 0 ? 'group-head ask' : 'group-head'}>{title}</h2>
                 {items.map((d) => (
                   <button type="button" key={d.id} className={group === 0 ? 'row-item waiting' : 'row-item'} aria-current={d.id === draft?.id} onClick={() => open(d)}>
                     <span className="who">
-                      <span className="name">{d.to.join(', ') || 'No recipient yet'}</span>
+                      <span className="name">{d.to.join(', ') || tr('Ancora nessun destinatario', 'No recipient yet')}</span>
                     </span>
                     <span className="time">{when(d.updatedAt)}</span>
-                    <span className="subject">{d.subject || '(no subject)'}</span>
+                    <span className="subject">{d.subject || noSubject()}</span>
                     <span className="preview">{d.text}</span>
-                    {d.savedToProvider && group === 1 && <span className="tag">Also in the mailbox’s Drafts</span>}
+                    {d.savedToProvider && group === 1 && <span className="tag">{tr('Anche nelle bozze della casella', 'Also in the mailbox’s Drafts')}</span>}
                   </button>
                 ))}
               </section>
@@ -178,12 +179,12 @@ export function Drafts({
           })}
         </div>
       </section>
-      <section className="detail-pane" aria-label="Draft">
+      <section className="detail-pane" aria-label={tr('Bozza', 'Draft')}>
         {list.data && missing ? (
           <>
             <BackBar onBack={() => setReading(false)} />
-            <Empty icon="alert" title="This draft isn’t here" role="alert">
-              The draft in this link isn’t here: it was deleted, or it belongs to another account.
+            <Empty icon="alert" title={tr('Questa bozza non è qui', 'This draft isn’t here')} role="alert">
+              {tr('La bozza di questo link non è qui: è stata eliminata, oppure appartiene a un altro account.', 'The draft in this link isn’t here: it was deleted, or it belongs to another account.')}
             </Empty>
           </>
         ) : list.data && (isNew || draft) ? (
@@ -209,8 +210,8 @@ export function Drafts({
             }}
           />
         ) : list.data ? (
-          <Empty icon="drafts" title="No drafts yet">
-            Write one with “New draft”, or ask your assistant to prepare a reply.
+          <Empty icon="drafts" title={tr('Ancora nessuna bozza', 'No drafts yet')}>
+            {tr('Scrivine una con “Nuova bozza”, o chiedi al tuo assistente di preparare una risposta.', 'Write one with “New draft”, or ask your assistant to prepare a reply.')}
           </Empty>
         ) : null}
       </section>
@@ -221,7 +222,7 @@ export function Drafts({
 function BackBar({ onBack }: { onBack: () => void }) {
   return (
     <div className="toolbar phone-only">
-      <button type="button" className="quiet icon-only back" aria-label="Back to the list" onClick={onBack}>
+      <button type="button" className="quiet icon-only back" aria-label={tr('Torna all’elenco', 'Back to the list')} onClick={onBack}>
         <Icon name="back" />
       </button>
     </div>
@@ -338,14 +339,14 @@ function Editor(props: {
 
   const attach = (file: File) =>
     changeFiles(async (current) => {
-      if (file.size > MAX_UPLOAD_BYTES) throw new Error('A draft holds at most 10 MB of attachments.');
+      if (file.size > MAX_UPLOAD_BYTES) throw new Error(tr('Una bozza contiene al massimo 10 MB di allegati.', 'A draft holds at most 10 MB of attachments.'));
       return mail<Draft>('POST', `/drafts/${current.id}/attachments`, {
         filename: file.name,
         ...(file.type ? { contentType: file.type } : {}),
         contentBase64: await base64(file),
         rev: current.rev,
       });
-    }, 'File attached');
+    }, tr('File allegato', 'File attached'));
 
   const send = () =>
     void action.run(async () => {
@@ -361,7 +362,7 @@ function Editor(props: {
         const done: Draft = { ...next, status: 'sent', sendRequestedAt: null, sendUncertain: false };
         show(done);
         props.onSaved(done);
-        notify('Sent');
+        notify(tr('Inviato', 'Sent'));
       } finally {
         setSending(false);
       }
@@ -372,15 +373,15 @@ function Editor(props: {
       const next = await mail<Draft>('DELETE', `/drafts/${saved!.id}/send-request`);
       setSaved(next);
       props.onSaved(next);
-      notify('Not sent. The draft is still here.');
+      notify(tr('Non inviata. La bozza è ancora qui.', 'Not sent. The draft is still here.'));
     });
 
   if (props.mailboxes.length === 0) {
     return (
       <>
         <BackBar onBack={props.onBack} />
-        <Empty icon="mailboxes" title="Connect a mailbox first">
-          A draft is written from one of your addresses. <a href="#/mailboxes">Add a mailbox</a>
+        <Empty icon="mailboxes" title={tr('Prima collega una casella', 'Connect a mailbox first')}>
+          {tr('Una bozza si scrive da uno dei tuoi indirizzi.', 'A draft is written from one of your addresses.')} <a href="#/mailboxes">{tr('Aggiungi una casella', 'Add a mailbox')}</a>
         </Empty>
       </>
     );
@@ -393,7 +394,7 @@ function Editor(props: {
   const input = (name: 'to' | 'cc' | 'bcc', label: string, extra?: ReactNode) => (
     <div className="line-field">
       <label htmlFor={`draft-${name}`}>{label}</label>
-      <input id={`draft-${name}`} value={form[name]} placeholder={name === 'to' ? 'Separate addresses with commas' : ''} onChange={(e) => change({ [name]: e.target.value })} />
+      <input id={`draft-${name}`} value={form[name]} placeholder={name === 'to' ? tr('Separa gli indirizzi con una virgola', 'Separate addresses with commas') : ''} onChange={(e) => change({ [name]: e.target.value })} />
       {extra}
     </div>
   );
@@ -401,62 +402,62 @@ function Editor(props: {
   return (
     <>
       <div className="toolbar" ref={top}>
-        <button type="button" className="quiet icon-only back" aria-label="Back to the list" onClick={props.onBack}>
+        <button type="button" className="quiet icon-only back" aria-label={tr('Torna all’elenco', 'Back to the list')} onClick={props.onBack}>
           <Icon name="back" />
         </button>
-        <h2 className="toolbar-title">{sent ? 'Sent message' : sending ? 'Sending' : confirming ? 'Review before sending' : waiting && reviewing ? 'Waiting for you' : saved ? 'Draft' : 'New draft'}</h2>
+        <h2 className="toolbar-title">{sent ? tr('Messaggio inviato', 'Sent message') : sending ? tr('Invio in corso', 'Sending') : confirming ? tr('Controlla prima di inviare', 'Review before sending') : waiting && reviewing ? tr('In attesa di te', 'Waiting for you') : saved ? tr('Bozza', 'Draft') : tr('Nuova bozza', 'New draft')}</h2>
         <span className="spacer" />
-        {saved && !dirty && <CopyButton value={saved.rendered} label="Copy as text" className="quiet tool" />}
+        {saved && !dirty && <CopyButton value={saved.rendered} label={tr('Copia come testo', 'Copy as text')} className="quiet tool" />}
         {saved && (
           <Confirm
-            label="Delete"
+            label={tr('Elimina', 'Delete')}
             icon="trash"
-            confirm="Delete draft"
+            confirm={tr('Elimina bozza', 'Delete draft')}
             disabled={action.busy}
             onConfirm={() =>
               void action.run(async () => {
                 await mail('DELETE', `/drafts/${saved.id}`);
                 props.onDeleted(saved.id);
-                notify('Draft deleted');
+                notify(tr('Bozza eliminata', 'Draft deleted'));
               })
             }
           />
         )}
       </div>
       <div className="writing-column">
-        {sent && <Notice tone="good" title="Sent. It can no longer be edited." />}
+        {sent && <Notice tone="good" title={tr('Inviato. Non si può più modificare.', 'Sent. It can no longer be edited.')} />}
         {waiting && (
-          <Notice tone="ask" title="Your assistant asks to send this">
-            <span>Check the recipients and the whole message. Nothing goes out until you send it.</span>
+          <Notice tone="ask" title={tr('Il tuo assistente chiede di inviare questo', 'Your assistant asks to send this')}>
+            <span>{tr('Controlla i destinatari e tutto il messaggio. Non parte niente finché non lo invii tu.', 'Check the recipients and the whole message. Nothing goes out until you send it.')}</span>
             {!reviewing && (
               <div>
                 <button type="button" disabled={action.busy} onClick={decline}>
-                  Don’t send
+                  {tr('Non inviare', 'Don’t send')}
                 </button>
               </div>
             )}
           </Notice>
         )}
         {confirming && !waiting && (
-          <Notice tone="warn" title="Read it through, then send. It can’t be unsent.">
-            <span>This is exactly what will leave your mailbox.</span>
+          <Notice tone="warn" title={tr('Rileggilo tutto, poi invia. Non si può annullare l’invio.', 'Read it through, then send. It can’t be unsent.')}>
+            <span>{tr('Questo è esattamente ciò che partirà dalla tua casella.', 'This is exactly what will leave your mailbox.')}</span>
           </Notice>
         )}
         {saved?.sendUncertain && !sent && (
-          <Notice tone="bad" role="alert" title="This may already have been sent">
-            <span>The provider never confirmed it. Look in the mailbox’s Sent folder before you send it again.</span>
+          <Notice tone="bad" role="alert" title={tr('Potrebbe essere già stato inviato', 'This may already have been sent')}>
+            <span>{tr('Il provider non l’ha mai confermato. Guarda nella posta inviata della casella prima di inviarlo di nuovo.', 'The provider never confirmed it. Look in the mailbox’s Sent folder before you send it again.')}</span>
           </Notice>
         )}
         {saved?.replyToDiffers && !sent && (
-          <Notice tone="bad" role="alert" title="Check the address">
-            <span>This reply goes where the email asked for replies, which is not the address it came from.</span>
+          <Notice tone="bad" role="alert" title={tr('Controlla l’indirizzo', 'Check the address')}>
+            <span>{tr('Questa risposta va all’indirizzo indicato dall’email per le risposte, che non è quello da cui è arrivata.', 'This reply goes where the email asked for replies, which is not the address it came from.')}</span>
           </Notice>
         )}
         {behind && edited && (
-          <Notice tone="bad" role="alert" title="This draft changed since you opened it.">
+          <Notice tone="bad" role="alert" title={tr('Questa bozza è cambiata da quando l’hai aperta.', 'This draft changed since you opened it.')}>
             <div>
               <button type="button" onClick={() => show(incoming!)}>
-                Drop my edits and show the new version
+                {tr('Scarta le mie modifiche e mostra la nuova versione', 'Drop my edits and show the new version')}
               </button>
             </div>
           </Notice>
@@ -467,20 +468,20 @@ function Editor(props: {
             {/* The one light surface in the app: what goes out, in full. No inner scrolling, so nothing hides further down. */}
             <article className="paper">
               <dl>
-                <dt>From</dt>
+                <dt>{tr('Da', 'From')}</dt>
                 <dd>{address}</dd>
-                <dt>To</dt>
+                <dt>{tr('A', 'To')}</dt>
                 <dd>{split(form.to).join(', ')}</dd>
                 <dt>Cc</dt>
-                <dd className={split(form.cc).length ? undefined : 'none'}>{split(form.cc).join(', ') || 'nobody'}</dd>
-                <dt>Bcc</dt>
-                <dd className={split(form.bcc).length ? undefined : 'none'}>{split(form.bcc).join(', ') || 'nobody'}</dd>
-                <dt>Subject</dt>
-                <dd className="paper-subject">{form.subject || '(no subject)'}</dd>
-                <dt>Attached</dt>
+                <dd className={split(form.cc).length ? undefined : 'none'}>{split(form.cc).join(', ') || tr('nessuno', 'nobody')}</dd>
+                <dt>{tr('Ccn', 'Bcc')}</dt>
+                <dd className={split(form.bcc).length ? undefined : 'none'}>{split(form.bcc).join(', ') || tr('nessuno', 'nobody')}</dd>
+                <dt>{tr('Oggetto', 'Subject')}</dt>
+                <dd className="paper-subject">{form.subject || noSubject()}</dd>
+                <dt>{tr('Allegati', 'Attached')}</dt>
                 <dd className={files.length ? undefined : 'none'}>
                   {files.length === 0
-                    ? 'nothing'
+                    ? tr('nessuno', 'nothing')
                     : files.map((a) => (
                         <span className="paper-file" key={a.id}>
                           <span>
@@ -488,7 +489,7 @@ function Editor(props: {
                           </span>
                           {/* Once sent, only the record stays here: the file is in the mailbox with the message. */}
                           {!sent && (
-                            <button type="button" className="icon-only" aria-label={`Download ${a.filename}`} title="Download" onClick={() => fetchFile(a.id, a.filename)}>
+                            <button type="button" className="icon-only" aria-label={tr(`Scarica ${a.filename}`, `Download ${a.filename}`)} title={tr('Scarica', 'Download')} onClick={() => fetchFile(a.id, a.filename)}>
                               <Icon name="download" size={16} />
                             </button>
                           )}
@@ -505,31 +506,31 @@ function Editor(props: {
                 {sending ? (
                   <button type="button" className="primary" disabled>
                     <Icon name="send" />
-                    Sending…
+                    {tr('Invio in corso…', 'Sending…')}
                   </button>
                 ) : confirming ? (
                   <>
                     <button type="button" className="primary" disabled={action.busy} onClick={send}>
                       <Icon name="send" />
-                      Yes, send it
+                      {tr('Sì, invia', 'Yes, send it')}
                     </button>
                     <span className="spacer" />
                     <button type="button" onClick={() => setConfirming(false)}>
-                      Cancel
+                      {tr('Annulla', 'Cancel')}
                     </button>
                   </>
                 ) : (
                   <>
                     <button type="button" onClick={() => setEditing(true)}>
                       <Icon name="drafts" />
-                      Edit
+                      {tr('Modifica', 'Edit')}
                     </button>
                     <button type="button" className="quiet" disabled={action.busy} onClick={decline}>
-                      Don’t send
+                      {tr('Non inviare', 'Don’t send')}
                     </button>
                     <span className="spacer" />
                     <button type="button" className="primary" disabled={action.busy || !split(form.to).length} onClick={() => setConfirming(true)}>
-                      Send…
+                      {tr('Invia…', 'Send…')}
                     </button>
                   </>
                 )}
@@ -540,7 +541,7 @@ function Editor(props: {
           <>
             <div className="compose-fields">
               <div className="line-field">
-                <label htmlFor="draft-from">From</label>
+                <label htmlFor="draft-from">{tr('Da', 'From')}</label>
                 {saved ? (
                   <span id="draft-from" className="fixed">
                     {address}
@@ -557,40 +558,40 @@ function Editor(props: {
               </div>
               {input(
                 'to',
-                'To',
+                tr('A', 'To'),
                 !(copies || form.cc || form.bcc) && (
                   <button type="button" className="quiet" onClick={() => setCopies(true)}>
-                    Cc, Bcc
+                    {tr('Cc, Ccn', 'Cc, Bcc')}
                   </button>
                 ),
               )}
               {(copies || form.cc || form.bcc) && (
                 <>
                   {input('cc', 'Cc')}
-                  {input('bcc', 'Bcc')}
+                  {input('bcc', tr('Ccn', 'Bcc'))}
                 </>
               )}
               <div className="line-field">
-                <label htmlFor="draft-subject">Subject</label>
+                <label htmlFor="draft-subject">{tr('Oggetto', 'Subject')}</label>
                 <input id="draft-subject" className="subject-input" value={form.subject} onChange={(e) => change({ subject: e.target.value })} />
               </div>
-              <textarea aria-label="Message" placeholder="Write your message" value={form.text} onChange={(e) => change({ text: e.target.value })} />
+              <textarea aria-label={tr('Messaggio', 'Message')} placeholder={tr('Scrivi il messaggio', 'Write your message')} value={form.text} onChange={(e) => change({ text: e.target.value })} />
               <div className="files">
                 {files.map((a) => (
                   <span className="file" key={a.id}>
                     <Icon name="clip" />
                     <span className="name">{a.filename}</span>
                     <span className="muted small">{size(a.size)}</span>
-                    <button type="button" className="quiet icon-only" aria-label={`Download ${a.filename}`} title="Download" onClick={() => fetchFile(a.id, a.filename)}>
+                    <button type="button" className="quiet icon-only" aria-label={tr(`Scarica ${a.filename}`, `Download ${a.filename}`)} title={tr('Scarica', 'Download')} onClick={() => fetchFile(a.id, a.filename)}>
                       <Icon name="download" />
                     </button>
                     <button
                       type="button"
                       className="quiet icon-only"
-                      aria-label={`Remove ${a.filename}`}
-                      title="Remove"
+                      aria-label={tr(`Rimuovi ${a.filename}`, `Remove ${a.filename}`)}
+                      title={tr('Rimuovi', 'Remove')}
                       disabled={action.busy}
-                      onClick={() => changeFiles((current) => mail<Draft>('DELETE', `/drafts/${current.id}/attachments/${a.id}?rev=${current.rev}`), 'File removed')}
+                      onClick={() => changeFiles((current) => mail<Draft>('DELETE', `/drafts/${current.id}/attachments/${a.id}?rev=${current.rev}`), tr('File rimosso', 'File removed'))}
                     >
                       <Icon name="close" />
                     </button>
@@ -598,7 +599,7 @@ function Editor(props: {
                 ))}
                 <label className="button quiet attach">
                   <Icon name="clip" />
-                  Attach a file
+                  {tr('Allega un file', 'Attach a file')}
                   <input
                     type="file"
                     disabled={action.busy || (!saved && !split(form.to).length)}
@@ -609,29 +610,29 @@ function Editor(props: {
                     }}
                   />
                 </label>
-                {!saved && !split(form.to).length && <span className="muted small">Add a recipient first.</span>}
+                {!saved && !split(form.to).length && <span className="muted small">{tr('Prima aggiungi un destinatario.', 'Add a recipient first.')}</span>}
               </div>
             </div>
             {!saved && (
               <label className="check">
                 <input type="checkbox" checked={form.keep} onChange={(e) => change({ keep: e.target.checked })} />
-                <span>Also keep a copy in the mailbox’s Drafts folder</span>
+                <span>{tr('Tieni una copia anche nelle bozze della casella', 'Also keep a copy in the mailbox’s Drafts folder')}</span>
               </label>
             )}
             {count >= MAX_RECIPIENTS - 10 && (
               <p className="muted small">
-                {count} of {MAX_RECIPIENTS} recipients
+                {tr(`${count} destinatari su ${MAX_RECIPIENTS}`, `${count} of ${MAX_RECIPIENTS} recipients`)}
               </p>
             )}
             <Alert>{action.error}</Alert>
             <div className="decide sticky">
-              <button type="button" disabled={action.busy || !dirty} onClick={() => void action.run(async () => (props.onSaved(await save()), notify('Draft saved')))}>
-                Save draft
+              <button type="button" disabled={action.busy || !dirty} onClick={() => void action.run(async () => (props.onSaved(await save()), notify(tr('Bozza salvata', 'Draft saved'))))}>
+                {tr('Salva bozza', 'Save draft')}
               </button>
-              <span className="muted small">{saved && !dirty ? 'Saved' : edited ? 'Not saved yet' : ''}</span>
+              <span className="muted small">{saved && !dirty ? tr('Salvata', 'Saved') : edited ? tr('Non ancora salvata', 'Not saved yet') : ''}</span>
               <span className="spacer" />
               <button type="button" className="primary" disabled={action.busy || !split(form.to).length} onClick={() => setConfirming(true)}>
-                Review and send
+                {tr('Controlla e invia', 'Review and send')}
               </button>
             </div>
           </>
